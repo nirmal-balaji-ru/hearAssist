@@ -1,0 +1,8 @@
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  # NODE_ENV=production is set for this project, which makes npm skip
+  # devDependencies (typescript, vite, ...) that the build needs.
+  NPM_FLAGS = "--include=dev"
