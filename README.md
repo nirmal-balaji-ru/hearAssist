@@ -7,7 +7,7 @@
 
   **An Assistive Ecosystem for Hearing Impairment & Deaf Accessibility**
 
-  [![AITAM HackSprint](https://img.shields.io/badge/AITAM-HackSprint%202.0-ff007f?style=for-the-badge&logo=google)](https://github.com/srinivas191206/HearAssist-404_Team_Name_Not_Found-)
+  [![PSCMR College](https://img.shields.io/badge/PSCMR-College-ff007f?style=for-the-badge&logo=google)](https://github.com/srinivas191206/HearAssist-404_Team_Name_Not_Found-)
   [![Team 404](https://img.shields.io/badge/Team-404__Team__Name__Not__Found-6366f1?style=for-the-badge&logo=github)](https://github.com/srinivas191206/HearAssist-404_Team_Name_Not_Found-)
   [![Android Build](https://img.shields.io/badge/Android%20APK-BUILD%20SUCCESSFUL-00897b?style=for-the-badge&logo=android)](android/app/build/outputs/apk/debug/app-debug.apk)
   [![Groq AI](https://img.shields.io/badge/AI%20Engine-Groq%20Llama--3.3%2070B-f59e0b?style=for-the-badge&logo=meta)](https://groq.com/)
@@ -28,7 +28,7 @@
 
 ## 🌟 Overview
 
-> 🧊 **HearAssist** is a multi-modular assistive mobile app designed to break communication barriers and guarantee safety for people with hearing impairment. Built by **Team 404_Team_Name_Not_Found** for **AITAM HackSprint 2.0 Hackathon 2026**, HearAssist combines **Real-Time Sound AI Detection**, **Continuous Live Speech-to-Text (STT)**, **Native Hardware Text-to-Speech (TTS)**, **Automatic Mobile Shake SOS Emergency Dispatch**, and an **AI-Powered Sign Language Learning Hub**.
+> 🧊 **HearAssist** is a multi-modular assistive mobile app designed to break communication barriers and guarantee safety for people with hearing impairment. Built for **PSCMR College**, HearAssist combines **Real-Time Sound AI Detection**, **Continuous Live Speech-to-Text (STT)**, **Native Hardware Text-to-Speech (TTS)**, **Automatic Mobile Shake SOS Emergency Dispatch**, and an **AI-Powered Sign Language Learning Hub**.
 
 ---
 
@@ -178,7 +178,10 @@ The compiled APK will be output at:
 
 <div align="center">
 
-  ### 🏆 Built by **Team 404_Team_Name_Not_Found** for **AITAM HackSprint 2.0 Hackathon 2026**
+  ### 🏆 Built for **PSCMR College**
   *Empowering Hearing Impairment Through Innovation*
 
 </div>
+
+ 
+ 

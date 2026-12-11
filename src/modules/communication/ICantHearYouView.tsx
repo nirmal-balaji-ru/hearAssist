@@ -1,8 +1,10 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { ArrowLeft, Mic, MicOff, RotateCcw, Trash2, Volume2, Activity, ArrowDown, ShieldCheck } from 'lucide-react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { ArrowLeft, Mic, MicOff, RotateCcw, Trash2, Volume2, Activity, ArrowDown, ShieldCheck, Languages, Hand } from 'lucide-react';
 import { speechService } from '../../services/speechService';
+import { translationService, TRANSLATION_LANGUAGES } from '../../services/translationService';
 import { hapticService } from '../../services/hapticService';
 import { useApp } from '../../context/AppContext';
+import { SignTranslatorPanel } from './SignTranslatorPanel';
 import type { TranscriptEntry } from '../../types';
 
 export const ICantHearYouView: React.FC = () => {
@@ -19,53 +21,28 @@ export const ICantHearYouView: React.FC = () => {
 
   // Type & Speak Bottom Input State
   const [typedResponse, setTypedResponse] = useState('');
+  const [showSignReply, setShowSignReply] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [userHasScrolledUp, setUserHasScrolledUp] = useState(false);
 
+  // Live Translation Language State
+  const [targetLang, setTargetLang] = useState<string>('off');
+  const targetLangRef = useRef(targetLang);
+  useEffect(() => {
+    targetLangRef.current = targetLang;
+  }, [targetLang]);
+
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
   const chatContainerRef = useRef<HTMLDivElement | null>(null);
+  const isMountedRef = useRef(true);
 
   const getCurrentTimeString = () => {
     const now = new Date();
     return now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   };
 
-  // 1. AUTOMATIC CONTINUOUS STT START ON MOUNT
-  useEffect(() => {
-    if (permissions.microphone === 'granted' || permissions.microphone === 'prompt') {
-      handleStartListening();
-    }
-
-    // CLEANUP ON UNMOUNT: Release microphone cleanly when leaving Comm.
-    return () => {
-      speechService.stopListening();
-    };
-  }, []);
-
-  // SMART AUTO SCROLL TO BOTTOM OF CHAT (RESPECTS MANUAL USER SCROLLING)
-  useEffect(() => {
-    if (!userHasScrolledUp && chatContainerRef.current) {
-      chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
-    }
-  }, [transcriptEntries, partialText, userHasScrolledUp]);
-
-  const handleChatScroll = () => {
-    if (chatContainerRef.current) {
-      const { scrollTop, scrollHeight, clientHeight } = chatContainerRef.current;
-      const isNearBottom = scrollHeight - scrollTop - clientHeight < 80;
-      setUserHasScrolledUp(!isNearBottom);
-    }
-  };
-
-  const handleScrollToBottom = () => {
-    setUserHasScrolledUp(false);
-    if (chatContainerRef.current) {
-      chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
-    }
-  };
-
   // START / RE-START CONTINUOUS SPEECH RECOGNITION (STT STREAM)
-  const handleStartListening = () => {
+  const handleStartListening = useCallback(() => {
     setErrorMsg(null);
     hapticService.vibrate(30);
 
@@ -78,12 +55,14 @@ export const ICantHearYouView: React.FC = () => {
         if (!cleanText) return;
 
         const sha256Hash = hash || speechService.getTranscriptHash(cleanText);
+        const newEntryId = `entry-${Date.now()}`;
+        const activeTargetLang = targetLangRef.current;
 
         // Incremental Sub-phrase Merging & Deduplication
         setTranscriptEntries((prev) => {
           if (prev.length === 0) {
             const newEntry: TranscriptEntry = {
-              id: `entry-${Date.now()}`,
+              id: newEntryId,
               speaker: 'other',
               text: cleanText,
               timestamp: getCurrentTimeString(),
@@ -114,7 +93,7 @@ export const ICantHearYouView: React.FC = () => {
           }
 
           const newEntry: TranscriptEntry = {
-            id: `entry-${Date.now()}`,
+            id: newEntryId,
             speaker: 'other',
             text: cleanText,
             timestamp: getCurrentTimeString(),
@@ -124,12 +103,39 @@ export const ICantHearYouView: React.FC = () => {
           return [...prev, newEntry];
         });
 
+        // Live Translation via Groq (fast) -> Sarvam AI Fallback
+        if (activeTargetLang && activeTargetLang !== 'off') {
+          setTranscriptEntries((prev) =>
+            prev.map((item) =>
+              item.text === cleanText && item.speaker === 'other'
+                ? { ...item, translatedText: 'Translating...', targetLanguage: activeTargetLang }
+                : item
+            )
+          );
+          translationService.translate(cleanText, activeTargetLang).then((translated) => {
+            if (!isMountedRef.current) return;
+            setTranscriptEntries((prev) =>
+              prev.map((item) =>
+                item.text === cleanText && item.speaker === 'other'
+                  ? { ...item, translatedText: translated || undefined, targetLanguage: activeTargetLang }
+                  : item
+              )
+            );
+          });
+        }
+
         setPartialText('');
         hapticService.vibrate([30, 30]);
       },
       (err: string) => {
+        if (!err) {
+          setErrorMsg(null);
+          return;
+        }
         setErrorMsg(err);
-        setCommsStatus('stopped');
+        if (err.startsWith('Microphone') || err.startsWith('Speech recognition')) {
+          setCommsStatus('stopped');
+        }
       },
       (status: 'listening' | 'processing' | 'paused' | 'stopped') => {
         setCommsStatus(status);
@@ -141,6 +147,43 @@ export const ICantHearYouView: React.FC = () => {
 
     if (!success && permissions.microphone === 'denied') {
       setErrorMsg('Microphone permission required. Tap Allow to grant mic access.');
+    }
+  }, [permissions.microphone, updatePermissions]);
+
+  // 1. AUTOMATIC CONTINUOUS STT START ON MOUNT
+  useEffect(() => {
+    isMountedRef.current = true;
+    if (permissions.microphone === 'granted' || permissions.microphone === 'prompt') {
+      handleStartListening();
+    }
+
+    // CLEANUP ON UNMOUNT: Release microphone cleanly when leaving Comm.
+    return () => {
+      isMountedRef.current = false;
+      speechService.stopListening();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // SMART AUTO SCROLL TO BOTTOM OF CHAT (RESPECTS MANUAL USER SCROLLING)
+  useEffect(() => {
+    if (!userHasScrolledUp && chatContainerRef.current) {
+      chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
+    }
+  }, [transcriptEntries, partialText, userHasScrolledUp]);
+
+  const handleChatScroll = () => {
+    if (chatContainerRef.current) {
+      const { scrollTop, scrollHeight, clientHeight } = chatContainerRef.current;
+      const isNearBottom = scrollHeight - scrollTop - clientHeight < 80;
+      setUserHasScrolledUp(!isNearBottom);
+    }
+  };
+
+  const handleScrollToBottom = () => {
+    setUserHasScrolledUp(false);
+    if (chatContainerRef.current) {
+      chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
     }
   };
 
@@ -176,6 +219,7 @@ export const ICantHearYouView: React.FC = () => {
     speechService.stopListening();
 
     speechService.speak(textToSpeak, preferences.autoTTSVolume, () => {
+      if (!isMountedRef.current) return;
       setIsSpeaking(false);
       // Auto-resume continuous listening after TTS completes
       handleStartListening();
@@ -202,12 +246,14 @@ export const ICantHearYouView: React.FC = () => {
 
     setTranscriptEntries((prev) => [...prev, newEntry]);
     setTypedResponse('');
+    setShowSignReply(false);
 
     // Stop STT temporarily so Android TTS audio plays cleanly through speaker
     speechService.stopListening();
 
     // Speak typed text aloud via Text-to-Speech (with SHA-256 payload verification)
     speechService.speak(text, preferences.autoTTSVolume, () => {
+      if (!isMountedRef.current) return;
       setIsSpeaking(false);
       // Auto-resume continuous listening for hearing person's response!
       handleStartListening();
@@ -219,11 +265,24 @@ export const ICantHearYouView: React.FC = () => {
     handleSendTypedSpeech(undefined, chipText);
   };
 
+  // HYBRID SIGN-TO-TEXT REPLY HANDLER (Populates reply input so user can speak it aloud via TTS)
+  const handleSignRecognized = useCallback(
+    (signText: string, _source: 'mediapipe' | 'groq-vision') => {
+      const clean = signText.trim();
+      if (!clean) return;
+      setTypedResponse((prev) => {
+        const existing = prev.trim();
+        return existing ? `${existing} ${clean}` : clean;
+      });
+    },
+    []
+  );
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', height: '100%', position: 'relative' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', paddingBottom: '0.75rem', position: 'relative' }}>
       {/* 1. HEADER WITH TRUTHFUL CONTINUOUS LISTENING STATUS BADGE */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: 1, minWidth: 0 }}>
           <button
             onClick={() => setActiveTab('dashboard')}
             aria-label="Go back to Dashboard"
@@ -244,13 +303,33 @@ export const ICantHearYouView: React.FC = () => {
             <ArrowLeft size={18} />
           </button>
 
-          <img src="/logo.png" alt="HearAssist Logo" style={{ height: '32px', width: 'auto', objectFit: 'contain', flexShrink: 0 }} />
+          <img src="/logo.png" alt="HearAssist Logo" style={{ height: '30px', width: 'auto', objectFit: 'contain', flexShrink: 0 }} />
 
-          <div style={{ minWidth: 0 }}>
-            <h1 style={{ fontSize: '1.15rem', fontWeight: 900, color: 'var(--text-primary)', margin: 0, whiteSpace: 'nowrap', letterSpacing: '0.05em' }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <h1
+              style={{
+                fontSize: '1.05rem',
+                fontWeight: 900,
+                color: 'var(--text-primary)',
+                margin: 0,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                letterSpacing: '0.01em',
+              }}
+            >
               Communicate
             </h1>
-            <p style={{ fontSize: '0.7rem', color: 'var(--text-muted)', margin: 0, whiteSpace: 'nowrap' }}>
+            <p
+              style={{
+                fontSize: '0.7rem',
+                color: 'var(--text-muted)',
+                margin: 0,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
               Live speech to text
             </p>
           </div>
@@ -263,15 +342,16 @@ export const ICantHearYouView: React.FC = () => {
             backgroundColor: commsStatus === 'listening' ? '#e6f4ea' : commsStatus === 'paused' ? '#f8fafc' : '#fef2f2',
             color: commsStatus === 'listening' ? 'var(--teal-700)' : commsStatus === 'paused' ? '#64748b' : '#dc2626',
             border: `1.5px solid ${commsStatus === 'listening' ? 'var(--teal-600)' : commsStatus === 'paused' ? '#cbd5e1' : '#fca5a5'}`,
-            padding: '0.35rem 0.75rem',
+            padding: '0.35rem 0.65rem',
             borderRadius: '20px',
-            fontSize: '0.725rem',
+            fontSize: '0.7rem',
             fontWeight: 800,
             display: 'flex',
             alignItems: 'center',
             gap: '0.35rem',
-            cursor: 'pointer',
             flexShrink: 0,
+            whiteSpace: 'nowrap',
+            cursor: 'pointer',
           }}
         >
           {commsStatus === 'listening' ? (
@@ -339,18 +419,59 @@ export const ICantHearYouView: React.FC = () => {
         )}
       </div>
 
+      {/* LIVE TRANSLATION BAR */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '0.5rem',
+          backgroundColor: '#ffffff',
+          padding: '0.55rem 0.85rem',
+          borderRadius: '14px',
+          border: '1px solid var(--border-card)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.78rem', fontWeight: 800, color: 'var(--teal-800)' }}>
+          <Languages size={16} />
+          <span>Live Translate:</span>
+        </div>
+        <select
+          aria-label="Live translation target language"
+          value={targetLang}
+          onChange={(e) => setTargetLang(e.target.value)}
+          style={{
+            border: '1px solid var(--border-card)',
+            borderRadius: '10px',
+            padding: '0.3rem 0.6rem',
+            fontSize: '0.78rem',
+            fontWeight: 700,
+            color: 'var(--text-primary)',
+            backgroundColor: 'var(--slate-100)',
+            cursor: 'pointer',
+          }}
+        >
+          {TRANSLATION_LANGUAGES.map((lang) => (
+            <option key={lang.code} value={lang.code}>
+              {lang.label}
+            </option>
+          ))}
+        </select>
+      </div>
+
       {/* 3. CONTINUOUS LIVE CONVERSATION FEED */}
       <div
         className="card"
         style={{
-          flex: 1,
+          flex: '1 1 auto',
           display: 'flex',
           flexDirection: 'column',
           borderRadius: '20px',
-          padding: '1rem',
+          padding: '0.85rem 1rem',
           backgroundColor: '#ffffff',
-          minHeight: '260px',
-          maxHeight: '380px',
+          minHeight: showSignReply ? '120px' : '180px',
+          maxHeight: showSignReply ? '26dvh' : '40dvh',
+          marginBottom: 0,
           position: 'relative',
         }}
       >
@@ -441,7 +562,21 @@ export const ICantHearYouView: React.FC = () => {
                       boxShadow: '0 2px 6px rgba(0, 0, 0, 0.03)',
                     }}
                   >
-                    {entry.text}
+                    <div>{entry.text}</div>
+                    {entry.translatedText && (
+                      <div
+                        style={{
+                          marginTop: '0.4rem',
+                          paddingTop: '0.35rem',
+                          borderTop: '1px dashed rgba(0,0,0,0.15)',
+                          fontSize: '0.85rem',
+                          fontWeight: 700,
+                          color: isYou ? '#075985' : '#0f5132',
+                        }}
+                      >
+                        🌐 {entry.translatedText}
+                      </div>
+                    )}
                   </div>
                 </div>
               );
@@ -492,7 +627,7 @@ export const ICantHearYouView: React.FC = () => {
       </div>
 
       {/* 4. QUICK RESPONSE CHIPS (TAP TO SPEAK ALOUD) */}
-      <div style={{ display: 'flex', gap: '0.4rem', overflowX: 'auto', paddingBottom: '2px', WebkitOverflowScrolling: 'touch' }}>
+      <div style={{ display: 'flex', gap: '0.4rem', overflowX: 'auto', paddingBottom: '2px', WebkitOverflowScrolling: 'touch', flexShrink: 0 }}>
         <button onClick={() => handleQuickChipSelect('Yes, I am coming!')} className="btn btn-secondary" style={{ fontSize: '0.75rem', padding: '0.4rem 0.75rem', borderRadius: '20px', whiteSpace: 'nowrap', fontWeight: 700 }}>
           Yes, I am coming!
         </button>
@@ -507,13 +642,21 @@ export const ICantHearYouView: React.FC = () => {
         </button>
       </div>
 
-      {/* 5. INTEGRATED TYPE & SPEAK INPUT BAR (WITH VOLUME/SPEAKER BUTTON ON THE RIGHT) */}
+      {/* 5. SIGN-TO-REPLY PANEL (WHEN TOGGLED IN REPLY SECTION) */}
+      {showSignReply && (
+        <div style={{ flexShrink: 0 }}>
+          <SignTranslatorPanel onSignRecognized={handleSignRecognized} />
+        </div>
+      )}
+
+      {/* 6. INTEGRATED TYPE / SIGN & SPEAK INPUT BAR */}
       <form
         onSubmit={(e) => handleSendTypedSpeech(e)}
         style={{
+          flexShrink: 0,
           display: 'flex',
           alignItems: 'center',
-          gap: '0.5rem',
+          gap: '0.45rem',
           backgroundColor: '#ffffff',
           padding: '0.5rem 0.65rem',
           borderRadius: '24px',
@@ -521,13 +664,42 @@ export const ICantHearYouView: React.FC = () => {
           boxShadow: '0 4px 14px rgba(13, 148, 136, 0.15)',
         }}
       >
+        <button
+          type="button"
+          onClick={() => setShowSignReply((prev) => !prev)}
+          aria-label="Toggle sign language camera input"
+          title="Reply using Sign Language (Front Camera)"
+          style={{
+            width: '38px',
+            height: '38px',
+            borderRadius: '50%',
+            backgroundColor: showSignReply ? 'var(--teal-600)' : 'var(--teal-50)',
+            color: showSignReply ? '#ffffff' : 'var(--teal-700)',
+            border: 'none',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'pointer',
+            flexShrink: 0,
+            transition: 'all 0.2s ease',
+          }}
+        >
+          <Hand size={18} />
+        </button>
+
         <input
           type="text"
-          placeholder="Type your response to speak aloud..."
+          placeholder="Type or sign your reply to speak aloud..."
           value={typedResponse}
           onChange={(e) => setTypedResponse(e.target.value)}
+          onFocus={(e) => {
+            setTimeout(() => {
+              e.target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }, 250);
+          }}
           style={{
             flex: 1,
+            minWidth: 0,
             border: 'none',
             outline: 'none',
             fontSize: '0.9rem',
@@ -547,7 +719,7 @@ export const ICantHearYouView: React.FC = () => {
             height: '42px',
             borderRadius: '50%',
             backgroundColor: typedResponse.trim() ? 'var(--teal-600)' : 'var(--slate-200)',
-            color: '#ffffff',
+            color: typedResponse.trim() ? '#ffffff' : 'var(--slate-500)',
             border: 'none',
             display: 'flex',
             alignItems: 'center',

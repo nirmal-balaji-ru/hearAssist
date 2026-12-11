@@ -58,6 +58,16 @@ const formatMarkdownText = (text: string): React.ReactNode[] => {
   });
 };
 
+const makeChatMessage = (sender: 'user' | 'assistant', text: string): ChatMessage => {
+  const now = Date.now();
+  return {
+    id: `${sender}-${now}`,
+    sender,
+    text,
+    timestamp: now,
+  };
+};
+
 export const HearAssistChatModal: React.FC<Props> = ({
   isOpen,
   onClose,
@@ -65,13 +75,11 @@ export const HearAssistChatModal: React.FC<Props> = ({
   onGenerateFlashcards,
   onGenerateQuiz,
 }) => {
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: 'msg-1',
-      sender: 'assistant',
-      text: `Hello! I am HearAssist AI Assistant 🤟. I can help explain sign language, accessibility concepts, or answer questions about **${contextTopic}**. What would you like to learn today?`,
-      timestamp: Date.now(),
-    },
+  const [messages, setMessages] = useState<ChatMessage[]>(() => [
+    makeChatMessage(
+      'assistant',
+      `Hello! I am HearAssist AI Assistant 🤟. I can help explain sign language, accessibility concepts, or answer questions about **${contextTopic}**. What would you like to learn today?`
+    ),
   ]);
   const [inputQuery, setInputQuery] = useState('');
   const [isTyping, setIsTyping] = useState(false);
@@ -84,18 +92,11 @@ export const HearAssistChatModal: React.FC<Props> = ({
     }
   }, [messages, isTyping]);
 
-  if (!isOpen) return null;
-
   const handleSendMessage = async (textToSend?: string) => {
     const text = (textToSend || inputQuery).trim();
     if (!text) return;
 
-    const userMsg: ChatMessage = {
-      id: `user-${Date.now()}`,
-      sender: 'user',
-      text,
-      timestamp: Date.now(),
-    };
+    const userMsg = makeChatMessage('user', text);
 
     setMessages((prev) => [...prev, userMsg]);
     if (!textToSend) setInputQuery('');
@@ -103,16 +104,13 @@ export const HearAssistChatModal: React.FC<Props> = ({
 
     const replyText = await hearassistAiService.sendChatMessage(text, contextTopic);
 
-    const assistantMsg: ChatMessage = {
-      id: `assistant-${Date.now()}`,
-      sender: 'assistant',
-      text: replyText,
-      timestamp: Date.now(),
-    };
+    const assistantMsg = makeChatMessage('assistant', replyText);
 
     setMessages((prev) => [...prev, assistantMsg]);
     setIsTyping(false);
   };
+
+  if (!isOpen) return null;
 
   return (
     <div

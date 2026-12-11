@@ -15,12 +15,12 @@ export const OnboardingView: React.FC<{ onComplete: () => void }> = ({ onComplet
   const [contactRelation, setContactRelation] = useState('Family');
   const [formError, setFormError] = useState('');
 
-  // 1. INCREASED SPLASH DURATION (3600ms = 3.6 SECONDS TOTAL LOADING TIME)
+  // 1. SMOOTH SPLASH DURATION (1800ms = 1.8 SECONDS WITH SKIP OPTION)
   useEffect(() => {
     if (step === 0) {
       const timer = setTimeout(() => {
         setStep(1);
-      }, 3600);
+      }, 1800);
       return () => clearTimeout(timer);
     }
   }, [step]);
@@ -66,25 +66,44 @@ export const OnboardingView: React.FC<{ onComplete: () => void }> = ({ onComplet
     onComplete();
   };
 
-  // SCREEN 0: HACKSPRINT 2.0 / AITAM OFFICIAL SPLASH SCREEN (3.6s SMOOTH LOADING)
+  // SCREEN 0: PSCMR COLLEGE • HEARASSIST SPLASH SCREEN (1.8s SMOOTH LOADING)
   if (step === 0) {
     return (
       <div
         style={{
           width: '100%',
           height: '100vh',
-          backgroundColor: '#ffffff',
+          background: 'linear-gradient(180deg, #ffffff 0%, #f0fdfa 100%)',
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '2.5rem 1.5rem 3rem 1.5rem',
+          padding: '2rem 1.5rem 3rem 1.5rem',
           boxSizing: 'border-box',
           position: 'relative',
           overflow: 'hidden',
         }}
       >
-        {/* TOP / CENTER: AITAM HACKSPRINT 2.0 LOGO & BANNER */}
+        <div style={{ width: '100%', display: 'flex', justifyContent: 'flex-end' }}>
+          <button
+            type="button"
+            onClick={() => setStep(1)}
+            style={{
+              background: 'rgba(0, 137, 123, 0.08)',
+              border: '1px solid rgba(0, 137, 123, 0.2)',
+              color: 'var(--teal-700)',
+              borderRadius: '20px',
+              padding: '0.35rem 0.9rem',
+              fontSize: '0.8rem',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            Skip
+          </button>
+        </div>
+
+        {/* TOP / CENTER: PSCMR COLLEGE • HEARASSIST BRANDING */}
         <div
           style={{
             display: 'flex',
@@ -93,41 +112,51 @@ export const OnboardingView: React.FC<{ onComplete: () => void }> = ({ onComplet
             justifyContent: 'center',
             flex: 1,
             width: '100%',
-            maxWidth: '380px',
+            maxWidth: '360px',
+            textAlign: 'center',
+            gap: '1rem',
           }}
         >
           <img
-            src="/splash_hacksprint.png"
-            alt="AITAM HackSprint 2.0 Hackathon 2026"
+            src="/logo.png"
+            alt="HearAssist - PSCMR College"
             style={{
-              width: '100%',
-              maxHeight: '65vh',
+              width: '150px',
+              height: '150px',
               objectFit: 'contain',
-              filter: 'drop-shadow(0 8px 24px rgba(0,0,0,0.06))',
+              filter: 'drop-shadow(0 10px 24px rgba(0, 137, 123, 0.18))',
             }}
           />
+          <div>
+            <div style={{ fontSize: '0.78rem', fontWeight: 800, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--teal-700)' }}>
+              PSCMR College
+            </div>
+            <h1 style={{ fontSize: '2rem', fontWeight: 900, color: '#0f172a', margin: '0.25rem 0 0.35rem 0' }}>
+              HearAssist
+            </h1>
+            <p style={{ fontSize: '0.9rem', color: '#475569', margin: 0 }}>
+              Stay Aware. Stay Safe. Stay Connected.
+            </p>
+          </div>
         </div>
 
         {/* BOTTOM: SMOOTH INTERACTIVE LOADING BAR */}
         <div
           style={{
             width: '100%',
-            maxWidth: '320px',
+            maxWidth: '300px',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
-            gap: '0.85rem',
+            gap: '0.75rem',
           }}
         >
-          {/* Animated Gradient Progress Capsule */}
           <div
             style={{
               width: '100%',
-              height: '16px',
+              height: '10px',
               borderRadius: '20px',
-              backgroundColor: '#1e293b',
-              padding: '3px',
-              boxShadow: '0 4px 15px rgba(0, 0, 0, 0.15), inset 0 2px 4px rgba(0, 0, 0, 0.5)',
+              backgroundColor: '#e2e8f0',
               overflow: 'hidden',
               position: 'relative',
             }}
@@ -135,23 +164,15 @@ export const OnboardingView: React.FC<{ onComplete: () => void }> = ({ onComplet
             <div
               style={{
                 height: '100%',
-                borderRadius: '16px',
-                background: 'linear-gradient(90deg, #ef4444 0%, #f59e0b 50%, #10b981 100%)',
-                width: '100%',
-                boxShadow: '0 0 12px rgba(245, 158, 11, 0.8)',
+                borderRadius: '20px',
+                background: 'linear-gradient(90deg, #00897b 0%, #26a69a 50%, #0284c7 100%)',
+                animation: 'splash-progress 1.8s ease-out forwards',
               }}
             />
           </div>
 
-          <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#1e293b', letterSpacing: '-0.01em' }}>
-            Loading Innovation...
-          </div>
-
-          {/* Glowing Animated Loading Dots */}
-          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-            <span style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#ef4444' }} />
-            <span style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#f59e0b' }} />
-            <span style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#1e293b' }} />
+          <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#475569' }}>
+            Preparing Assistive Ecosystem...
           </div>
         </div>
       </div>

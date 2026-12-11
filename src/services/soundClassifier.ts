@@ -1,7 +1,8 @@
 // Sound Classifier & Real-Time Keyword SOS Engine
 
 import type { EnvironmentalAlert, SoundCategory, SoundPriority } from '../types';
-import { hapticService } from './hapticService';
+import { hapticService } from './hapticService.ts';
+import { blobToBase64, isAiProxyConfigured, postToAiProxy } from './aiProxyClient.ts';
 
 type SoundAlertCallback = (alert: EnvironmentalAlert) => void;
 type EmergencyKeywordCallback = (keyword: string) => void;
@@ -80,7 +81,174 @@ export const VALIDATED_SOUND_CONFIGS: Record<SoundCategory, CategoryConfig> = {
   },
 };
 
-const EMERGENCY_KEYWORDS = ['help', 'emergency', 'save me', 'police', 'danger', 'stop', 'fire'];
+const EMERGENCY_KEYWORD_PATTERN =
+  /\b(help|fire|emergency|police|danger|stop|get\s+back|call\s+112|call\s+(?:an\s+)?ambulance|save\s+me)\b/i;
+
+export function matchEmergencyKeyword(transcript: string): string | null {
+  const match = transcript.match(EMERGENCY_KEYWORD_PATTERN);
+  return match ? match[1].toLowerCase().replace(/\s+/g, ' ') : null;
+}
+
+export type VocalEffortTier =
+  | 'normal_conversation'
+  | 'standard_shout'
+  | 'emergency_scream'
+  | 'peak_scream';
+
+export function estimateApproxDbSpl(avgVol: number): number {
+  const clamped = Math.min(255, Math.max(0, avgVol));
+  return Math.min(130, Math.round(45 + (clamped / 140) * 85));
+}
+
+export function getVocalEffortTier(approxDb: number): VocalEffortTier {
+  if (approxDb >= 120) return 'peak_scream';
+  if (approxDb >= 100) return 'emergency_scream';
+  if (approxDb >= 85) return 'standard_shout';
+  return 'normal_conversation';
+}
+
+export function classifySpectrum(
+  dataArray: Uint8Array,
+  sampleRate = 48000,
+  fftSize = 1024
+): {
+  category: SoundCategory | null;
+  confidence: number;
+  avgVol: number;
+  speechBandAvg: number;
+  approxDb: number;
+  vocalTier: VocalEffortTier;
+  customTitle?: string;
+  customDescription?: string;
+} {
+  const bufferLength = dataArray.length;
+  if (bufferLength === 0) {
+    return {
+      category: null,
+      confidence: 0,
+      avgVol: 0,
+      speechBandAvg: 0,
+      approxDb: 45,
+      vocalTier: 'normal_conversation',
+    };
+  }
+
+  const hzPerBin = sampleRate / fftSize;
+  let totalSum = 0;
+  let lowSum = 0;
+  let lowCount = 0;
+  let hornSum = 0;
+  let hornCount = 0;
+  let hornPeak = 0;
+  let speechSum = 0;
+  let speechCount = 0;
+  let bellSum = 0;
+  let bellCount = 0;
+  let bellPeak = 0;
+  let highSum = 0;
+  let highCount = 0;
+  let highPeak = 0;
+
+  for (let i = 0; i < bufferLength; i++) {
+    const val = dataArray[i];
+    const hz = i * hzPerBin;
+    totalSum += val;
+
+    if (hz >= 80 && hz < 320) {
+      lowSum += val;
+      lowCount++;
+    } else if (hz >= 320 && hz <= 650) {
+      hornSum += val;
+      hornCount++;
+      if (val > hornPeak) hornPeak = val;
+    }
+
+    if (hz >= 800 && hz <= 3000) {
+      speechSum += val;
+      speechCount++;
+    }
+    if (hz >= 1000 && hz <= 2800) {
+      bellSum += val;
+      bellCount++;
+      if (val > bellPeak) bellPeak = val;
+    }
+    if (hz > 2800 && hz <= 7500) {
+      highSum += val;
+      highCount++;
+      if (val > highPeak) highPeak = val;
+    }
+  }
+
+  const avgVol = Math.round(totalSum / bufferLength);
+  const approxDb = estimateApproxDbSpl(avgVol);
+  const vocalTier = getVocalEffortTier(approxDb);
+  const lowAvg = lowSum / Math.max(1, lowCount);
+  const hornAvg = hornSum / Math.max(1, hornCount);
+  const speechAvg = speechSum / Math.max(1, speechCount);
+  const bellAvg = bellSum / Math.max(1, bellCount);
+  const highAvg = highSum / Math.max(1, highCount);
+  const speechBandAvg = (lowAvg + hornAvg + speechAvg) / 3;
+
+  // 1. EMERGENCY SIREN / ALARM (>2.8kHz strong high-frequency tone)
+  if (highPeak >= 150 && highAvg > 28 && highAvg > hornAvg * 1.3 && highAvg > lowAvg * 1.3) {
+    return { category: 'siren', confidence: 0.95, avgVol, speechBandAvg, approxDb, vocalTier };
+  }
+
+  // 2. DOORBELL / CHIME (tonal 1kHz - 2.8kHz chime)
+  if (bellPeak >= 165 && bellAvg > 35 && bellAvg > hornAvg * 1.35) {
+    return { category: 'doorbell', confidence: 0.88, avgVol, speechBandAvg, approxDb, vocalTier };
+  }
+
+  // 3. CAR HORN (loud, narrowband tonal blast in 320-650 Hz — rejects broadband human voice!)
+  const isTonalHornPeak = hornPeak >= 170 && hornAvg >= 75 && hornPeak / Math.max(1, hornAvg) >= 1.35;
+  const dominatesSpeech = hornAvg > speechAvg * 2.1 && hornAvg > lowAvg * 1.45;
+  if (isTonalHornPeak && dominatesSpeech) {
+    return { category: 'horn', confidence: 0.86, avgVol, speechBandAvg, approxDb, vocalTier };
+  }
+
+  // 4. VOCAL EFFORT & REAL-WORLD dB EQUIVALENT TIERS
+  if (vocalTier === 'peak_scream') {
+    return {
+      category: 'siren',
+      confidence: 0.96,
+      avgVol,
+      speechBandAvg,
+      approxDb,
+      vocalTier,
+      customTitle: `🚨 PEAK SCREAM / SIREN LEVEL (~${approxDb} dB)`,
+      customDescription: 'World-record scream / emergency siren or thunder intensity (120–129+ dB)',
+    };
+  }
+
+  if (vocalTier === 'emergency_scream') {
+    return {
+      category: 'alarm',
+      confidence: 0.9,
+      avgVol,
+      speechBandAvg,
+      approxDb,
+      vocalTier,
+      customTitle: `⚡ FULL EMERGENCY SCREAM (~${approxDb} dB)`,
+      customDescription: 'High-intensity emergency vocal scream (100–110+ dB motorcycle/chainsaw equivalent)',
+    };
+  }
+
+  if (vocalTier === 'standard_shout') {
+    return {
+      category: 'general',
+      confidence: 0.82,
+      avgVol,
+      speechBandAvg,
+      approxDb,
+      vocalTier,
+      customTitle: `🔊 STANDARD SHOUT (~${approxDb} dB)`,
+      customDescription: 'Raised voice / shout detected (85–95 dB blender/heavy traffic equivalent)',
+    };
+  }
+
+  // Normal conversation (60–65 dB) & quiet office ambient -> do not trigger false alerts
+  return { category: null, confidence: 0, avgVol, speechBandAvg, approxDb, vocalTier };
+}
 
 class SoundClassifier {
   private audioContext: AudioContext | null = null;
@@ -97,6 +265,10 @@ class SoundClassifier {
   private windowHistory: SoundCategory[] = [];
 
   private mediaStream: MediaStream | null = null;
+  private lastCloudKeywordCheck = 0;
+  private lastKeywordTriggerTime = 0;
+  private isCloudKeywordChecking = false;
+  private sustainedScreamFrames = 0;
 
   public isMonitoring(): boolean {
     return this.isListening;
@@ -142,60 +314,45 @@ class SoundClassifier {
         const dataArray = new Uint8Array(bufferLength);
         this.analyser.getByteFrequencyData(dataArray);
 
-        const lowBins = Math.floor(bufferLength * 0.12);
-        const midBins = Math.floor(bufferLength * 0.38);
-        const highBins = bufferLength - lowBins - midBins;
+        const sampleRate = this.audioContext?.sampleRate || 48000;
+        const fftSize = this.analyser.fftSize || 1024;
+        const classified = classifySpectrum(dataArray, sampleRate, fftSize);
 
-        let lowSum = 0;
-        let midSum = 0;
-        let highSum = 0;
-        let sum = 0;
+        this.currentVolume = Math.min(100, Math.round((classified.avgVol / 128) * 100));
 
-        for (let i = 0; i < bufferLength; i++) {
-          const val = dataArray[i];
-          sum += val;
-          if (i < lowBins) lowSum += val;
-          else if (i < lowBins + midBins) midSum += val;
-          else highSum += val;
-        }
-
-        const avgVol = Math.round(sum / bufferLength);
-        const lowAvg = lowSum / Math.max(1, lowBins);
-        const midAvg = midSum / Math.max(1, midBins);
-        const highAvg = highSum / Math.max(1, highBins);
-
-        this.currentVolume = Math.min(100, Math.round((avgVol / 128) * 100));
-
-        let detectedCat: SoundCategory | null = null;
-        let confidence = 0.0;
-
-        if (avgVol > 14) {
-          // 1. EMERGENCY SIREN / WHISTLE / ALARM (High-pitched emergency tones)
-          if (highAvg > 12 || highAvg > lowAvg * 0.85 || highSum > 80) {
-            detectedCat = 'siren';
-            confidence = 0.95;
-          }
-          // 2. CALLING BELL / DOORBELL / CHIME (1kHz - 2.5kHz tones)
-          else if (midAvg > lowAvg * 1.05 || midAvg > 18) {
-            detectedCat = 'doorbell';
-            confidence = 0.88;
-          }
-          // 3. CAR HORN (Deep low-frequency blast)
-          else if (lowAvg > midAvg * 1.5 && lowAvg > 35) {
-            detectedCat = 'horn';
-            confidence = 0.85;
-          }
-          // 4. GENERAL LOUD SOUND SPIKE
-          else if (avgVol > 20) {
-            detectedCat = 'general';
-            confidence = 0.78;
-          }
-        }
-
-        if (detectedCat && confidence >= 0.70) {
-          this.processPredictionThroughAlertEngine(detectedCat);
+        if (classified.category && classified.confidence >= 0.70) {
+          this.processPredictionThroughAlertEngine(
+            classified.category,
+            classified.customTitle,
+            classified.customDescription
+          );
         } else {
           this.windowHistory = [];
+        }
+
+        // Non-verbal panic scream (100-129 dB sustained ~200ms) triggers cancellable SOS countdown
+        if (
+          classified.vocalTier === 'emergency_scream' ||
+          classified.vocalTier === 'peak_scream'
+        ) {
+          this.sustainedScreamFrames += 1;
+          if (this.sustainedScreamFrames >= 12) {
+            const now = Date.now();
+            if (now - this.lastKeywordTriggerTime > 15000) {
+              this.lastKeywordTriggerTime = now;
+              this.sustainedScreamFrames = 0;
+              if (this.keywordCallback) {
+                this.keywordCallback('non-verbal scream');
+              }
+            }
+          }
+        } else {
+          this.sustainedScreamFrames = 0;
+        }
+
+        // On Android WebView (no WebSpeech), check spoken emergency keywords only on clear speech-band activity
+        if (!this.speechRecognition && classified.speechBandAvg > 18) {
+          this.checkCloudEmergencyKeywords();
         }
 
         this.animationFrameId = requestAnimationFrame(analyzeLoop);
@@ -225,15 +382,19 @@ class SoundClassifier {
 
       this.speechRecognition.onresult = (event: any) => {
         for (let i = event.resultIndex; i < event.results.length; ++i) {
-          const transcript = event.results[i][0].transcript.toLowerCase();
-          for (const kw of EMERGENCY_KEYWORDS) {
-            if (transcript.includes(kw)) {
-              console.warn(`🚨 EMERGENCY KEYWORD DETECTED IN REAL-TIME: "${kw}"`);
+          if (!event.results[i].isFinal) continue;
+          const transcript = event.results[i][0].transcript || '';
+          const matchedKw = matchEmergencyKeyword(transcript);
+          if (matchedKw) {
+            const now = Date.now();
+            if (now - this.lastKeywordTriggerTime > 10000) {
+              this.lastKeywordTriggerTime = now;
+              console.warn(`🚨 EMERGENCY KEYWORD DETECTED IN REAL-TIME: "${matchedKw}"`);
               if (this.keywordCallback) {
-                this.keywordCallback(kw);
+                this.keywordCallback(matchedKw);
               }
-              break;
             }
+            break;
           }
         }
       };
@@ -258,9 +419,87 @@ class SoundClassifier {
     }
   }
 
-  private processPredictionThroughAlertEngine(category: SoundCategory): void {
+  private checkCloudEmergencyKeywords(): void {
+    const now = Date.now();
+    if (
+      !this.isListening ||
+      !this.mediaStream ||
+      !this.keywordCallback ||
+      this.isCloudKeywordChecking ||
+      now - this.lastCloudKeywordCheck < 3500 ||
+      typeof MediaRecorder === 'undefined' ||
+      !isAiProxyConfigured()
+    ) {
+      return;
+    }
+
+    this.lastCloudKeywordCheck = now;
+    this.isCloudKeywordChecking = true;
+
+    try {
+      const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+      const supportedMime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m));
+      const recorder = supportedMime
+        ? new MediaRecorder(this.mediaStream, { mimeType: supportedMime })
+        : new MediaRecorder(this.mediaStream);
+      const chunks: BlobPart[] = [];
+
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunks.push(e.data);
+      };
+
+      recorder.onstop = async () => {
+        try {
+          const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+          if (blob.size < 2500 || !this.isListening) return;
+
+          const ext = blob.type.includes('mp4') ? 'mp4' : blob.type.includes('ogg') ? 'ogg' : 'webm';
+          const audioBase64 = await blobToBase64(blob);
+          const proxyRes = await postToAiProxy<{ text?: string }>(
+            '/api/stt',
+            { audioBase64, mimeType: blob.type || 'audio/webm', filename: `kw.${ext}` },
+            5000
+          );
+          const transcript = proxyRes.ok ? proxyRes.data?.text?.trim() || '' : '';
+
+          const matchedKw = matchEmergencyKeyword(transcript);
+          if (matchedKw) {
+            const triggerNow = Date.now();
+            if (triggerNow - this.lastKeywordTriggerTime > 10000) {
+              this.lastKeywordTriggerTime = triggerNow;
+              if (this.keywordCallback) this.keywordCallback(matchedKw);
+            }
+          }
+        } finally {
+          this.isCloudKeywordChecking = false;
+        }
+      };
+
+      recorder.start();
+      setTimeout(() => {
+        if (recorder.state === 'recording') {
+          recorder.stop();
+        } else {
+          this.isCloudKeywordChecking = false;
+        }
+      }, 2500);
+    } catch {
+      this.isCloudKeywordChecking = false;
+    }
+  }
+
+  private processPredictionThroughAlertEngine(
+    category: SoundCategory,
+    customTitle?: string,
+    customDescription?: string
+  ): void {
     this.windowHistory.push(category);
-    if (this.windowHistory.length > 2) this.windowHistory.shift();
+    if (this.windowHistory.length > 5) this.windowHistory.shift();
+
+    // Require 5 consecutive matching frames (~85ms) to reject brief voice transients
+    if (this.windowHistory.length < 5 || !this.windowHistory.every((c) => c === category)) {
+      return;
+    }
 
     const now = Date.now();
     const lastTime = this.lastAlertTimeByCategory.get(category) || 0;
@@ -273,8 +512,8 @@ class SoundClassifier {
     const soundEvent: EnvironmentalAlert = {
       id: `alert-${Date.now()}`,
       category,
-      title: config.displayName,
-      description: config.description,
+      title: customTitle || config.displayName,
+      description: customDescription || config.description,
       severity: config.severity,
       timestamp: now,
       iconName: config.iconName,

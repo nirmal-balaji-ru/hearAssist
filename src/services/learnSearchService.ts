@@ -237,8 +237,6 @@ class LearnSearchService {
       };
     }
 
-    this.addSearchQueryToHistory(query);
-
     // 1. Query Normalization
     const tokens = query.replace(/[^\w\s]/gi, '').split(/\s+/).filter(Boolean);
 

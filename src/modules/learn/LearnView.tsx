@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { ArrowLeft, Search, BookOpen, Video, Heart, ShieldAlert, Stethoscope, ChevronRight, XCircle, Sparkles, Layers, Bot, Zap, Bell, Home, Sun, Shield, Flame, AlertTriangle, Check, X, Trophy } from 'lucide-react';
 import { learnSearchService, type GroupedSearchResults } from '../../services/learnSearchService';
 import { hearassistAiService } from '../../services/hearassistAiService';
@@ -8,9 +8,10 @@ import { ResourceDetailModal } from './ResourceDetailModal';
 import { HearAssistChatModal } from './HearAssistChatModal';
 import { FlashcardDeck } from './FlashcardDeck';
 import { QuizRunner } from './QuizRunner';
+import { TirthaEmpowermentCard } from '../../components/common/TirthaEmpowermentCard';
 
 export const LearnView: React.FC = () => {
-  const { setActiveTab } = useApp();
+  const { setActiveTab, alertsHistory } = useApp();
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<string>('all');
   const [selectedResource, setSelectedResource] = useState<SignResource | null>(null);
@@ -22,7 +23,10 @@ export const LearnView: React.FC = () => {
   const [generatedFlashcards, setGeneratedFlashcards] = useState<Flashcard[]>([]);
   const [generatedQuiz, setGeneratedQuiz] = useState<QuizQuestion[]>([]);
 
-  const searchResults: GroupedSearchResults = learnSearchService.search(searchQuery);
+  const searchResults: GroupedSearchResults = useMemo(
+    () => learnSearchService.search(searchQuery),
+    [searchQuery]
+  );
   const searchHistory = learnSearchService.getSearchHistory();
 
   const currentTopicContext = searchQuery ? searchQuery : 'Emergency Signs';
@@ -69,7 +73,7 @@ export const LearnView: React.FC = () => {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', position: 'relative', paddingBottom: '140px', boxSizing: 'border-box' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', position: 'relative', paddingBottom: '2rem', boxSizing: 'border-box' }}>
       {/* 1. HEADER WITH BACK TRACKING & LOGOO.PNG */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
@@ -105,12 +109,19 @@ export const LearnView: React.FC = () => {
         </div>
 
         {/* Top Right Notification Bell */}
-        <div style={{ position: 'relative' }}>
+        <button
+          type="button"
+          onClick={() => setActiveTab('awareness')}
+          aria-label="View sound alerts"
+          style={{ position: 'relative', background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
+        >
           <div style={{ width: '40px', height: '40px', borderRadius: '12px', backgroundColor: '#ffffff', border: '1px solid var(--border-card)', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: 'var(--shadow-sm)' }}>
             <Bell size={20} />
           </div>
-          <div style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#ef4444', border: '2px solid #ffffff', position: 'absolute', top: '-1px', right: '-1px' }} />
-        </div>
+          {alertsHistory.length > 0 && (
+            <div style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#ef4444', border: '2px solid #ffffff', position: 'absolute', top: '-1px', right: '-1px' }} />
+          )}
+        </button>
       </div>
 
       {/* MODE 2: FLASHCARD DECK VIEW */}
@@ -540,6 +551,9 @@ export const LearnView: React.FC = () => {
                   See Today's Sign
                 </button>
               </div>
+
+              {/* PROJECT TIRTHA EMPOWERMENT HUB CARD */}
+              <TirthaEmpowermentCard />
             </>
           )}
         </>

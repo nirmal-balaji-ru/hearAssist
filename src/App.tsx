@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
+import { ErrorBoundary } from './components/common/ErrorBoundary';
+import { storageService } from './services/storageService';
 import { Navbar } from './components/common/Navbar';
 import { AlertBanner } from './components/common/AlertBanner';
 import { CountdownModal } from './modules/safety/CountdownModal';
@@ -35,6 +37,7 @@ const MainContentRouter: React.FC = () => {
 };
 
 const MainLayout: React.FC = () => {
+  const { preferences } = useApp();
   const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState(() => {
     return localStorage.getItem('hearassist_onboarding_completed') === 'true';
   });
@@ -48,8 +51,14 @@ const MainLayout: React.FC = () => {
     return <OnboardingView onComplete={handleFinishOnboarding} />;
   }
 
+  const textScaleSize =
+    preferences.textScale === 'xlarge' ? '1.2rem' : preferences.textScale === 'large' ? '1.1rem' : '1rem';
+
   return (
-    <div className="app-container">
+    <div
+      className={`app-container${preferences.highContrast ? ' high-contrast' : ''}`}
+      style={{ fontSize: textScaleSize }}
+    >
       {/* SOFT AMBIENT BACKGROUND GRADIENT BUBBLES (REFERENCE IMAGE 2 MATCHING PALETTE) */}
       <div className="ambient-bubbles-container">
         <div className="ambient-bubble-1" />
@@ -73,10 +82,13 @@ const MainLayout: React.FC = () => {
 };
 
 export function App() {
+  storageService.runMigrations();
   return (
-    <AppProvider>
-      <MainLayout />
-    </AppProvider>
+    <ErrorBoundary>
+      <AppProvider>
+        <MainLayout />
+      </AppProvider>
+    </ErrorBoundary>
   );
 }
 

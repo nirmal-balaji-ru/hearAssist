@@ -1,14 +1,26 @@
 import React, { useState, useEffect } from 'react';
 import { ArrowLeft, Shield, ShieldCheck, Wifi, MapPin, Mic, BatteryCharging, Clock, Users, ChevronRight, PhoneCall } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { sensorService } from '../../services/sensorService';
 import { ContactsConfig } from './ContactsConfig';
 import { Modal } from '../../components/common/Modal';
 
 export const SafetyView: React.FC = () => {
-  const { triggerSosCountdown, contacts, sosHistory, setActiveTab } = useApp();
+  const { triggerSosCountdown, contacts, sosHistory, setActiveTab, isSystemArmed, setIsSystemArmed, locationData } = useApp();
 
-  const [isSystemArmed, setIsSystemArmed] = useState(true);
   const [activeModal, setActiveModal] = useState<'contacts' | 'history' | null>(null);
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   // LIVE REAL PHYSICAL PHONE BATTERY DETECTION
   const [batteryLevel, setBatteryLevel] = useState<number | null>(null);
@@ -112,83 +124,100 @@ export const SafetyView: React.FC = () => {
           flexDirection: 'column',
           alignItems: 'center',
           justifyContent: 'center',
-          padding: '2.5rem 0',
-          position: 'relative',
+          padding: '1.25rem 0',
         }}
       >
-        {/* Interactive Rotating Outer Loading Orbit Ring */}
         <div
           style={{
+            position: 'relative',
             width: '240px',
             height: '240px',
-            borderRadius: '50%',
-            border: '3px dashed rgba(239, 68, 68, 0.4)',
-            position: 'absolute',
-            animation: 'spin 10s linear infinite',
-            boxShadow: '0 0 25px rgba(239, 68, 68, 0.15)',
-          }}
-        />
-
-        {/* Pulse Radar Ring 1 */}
-        <div
-          style={{
-            width: '200px',
-            height: '200px',
-            borderRadius: '50%',
-            border: '2px solid rgba(239, 68, 68, 0.35)',
-            position: 'absolute',
-            animation: 'ping 2.5s cubic-bezier(0, 0, 0.2, 1) infinite',
-          }}
-        />
-
-        {/* Pulse Radar Ring 2 */}
-        <div
-          style={{
-            width: '165px',
-            height: '165px',
-            borderRadius: '50%',
-            backgroundColor: 'rgba(239, 68, 68, 0.08)',
-            border: '1.5px solid rgba(239, 68, 68, 0.25)',
-            position: 'absolute',
-            animation: 'pulse 1.8s ease-in-out infinite',
-          }}
-        />
-
-        {/* GLOWING RED SOS BUTTON */}
-        <button
-          onClick={() => triggerSosCountdown('manual')}
-          aria-label="Tap to trigger emergency SOS"
-          style={{
-            width: '140px',
-            height: '140px',
-            borderRadius: '50%',
-            backgroundColor: '#dc2626',
-            background: 'radial-gradient(circle at 35% 35%, #ef4444, #b91c1c)',
-            border: '4px solid #ffffff',
-            boxShadow: '0 12px 36px rgba(220, 38, 38, 0.45), inset 0 4px 10px rgba(255, 255, 255, 0.3)',
             display: 'flex',
-            flexDirection: 'column',
             alignItems: 'center',
             justifyContent: 'center',
-            cursor: 'pointer',
-            zIndex: 2,
-            transition: 'transform 0.15s ease',
           }}
         >
-          <Shield size={38} color="#ffffff" style={{ marginBottom: '2px' }} />
-          <span style={{ color: '#ffffff', fontSize: '1.5rem', fontWeight: 900, letterSpacing: '0.05em' }}>
-            SOS
-          </span>
-        </button>
+          {/* Interactive Rotating Outer Loading Orbit Ring */}
+          <div
+            style={{
+              width: '240px',
+              height: '240px',
+              borderRadius: '50%',
+              border: '3px dashed rgba(239, 68, 68, 0.4)',
+              position: 'absolute',
+              animation: 'spin 10s linear infinite',
+              boxShadow: '0 0 25px rgba(239, 68, 68, 0.15)',
+              pointerEvents: 'none',
+            }}
+          />
 
-        <div style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', marginTop: '1rem' }}>
+          {/* Pulse Radar Ring 1 */}
+          <div
+            style={{
+              width: '200px',
+              height: '200px',
+              borderRadius: '50%',
+              border: '2px solid rgba(239, 68, 68, 0.35)',
+              position: 'absolute',
+              animation: 'ping 2.5s cubic-bezier(0, 0, 0.2, 1) infinite',
+              pointerEvents: 'none',
+            }}
+          />
+
+          {/* Pulse Radar Ring 2 */}
+          <div
+            style={{
+              width: '165px',
+              height: '165px',
+              borderRadius: '50%',
+              backgroundColor: 'rgba(239, 68, 68, 0.08)',
+              border: '1.5px solid rgba(239, 68, 68, 0.25)',
+              position: 'absolute',
+              animation: 'pulse 1.8s ease-in-out infinite',
+              pointerEvents: 'none',
+            }}
+          />
+
+          {/* GLOWING RED SOS BUTTON */}
+          <button
+            onClick={() => triggerSosCountdown('manual')}
+            aria-label="Tap to trigger emergency SOS"
+            style={{
+              width: '140px',
+              height: '140px',
+              borderRadius: '50%',
+              backgroundColor: '#dc2626',
+              background: 'radial-gradient(circle at 35% 35%, #ef4444, #b91c1c)',
+              border: '4px solid #ffffff',
+              boxShadow: '0 12px 36px rgba(220, 38, 38, 0.45), inset 0 4px 10px rgba(255, 255, 255, 0.3)',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              position: 'relative',
+              zIndex: 2,
+              transition: 'transform 0.15s ease',
+            }}
+          >
+            <Shield size={38} color="#ffffff" style={{ marginBottom: '2px' }} />
+            <span style={{ color: '#ffffff', fontSize: '1.5rem', fontWeight: 900, letterSpacing: '0.05em' }}>
+              SOS
+            </span>
+          </button>
+        </div>
+
+        <div style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', marginTop: '1.25rem' }}>
           TAP TO TRIGGER SOS
         </div>
 
         {/* ARM / DISARM SYSTEM TOGGLE BUTTON */}
         <button
           className="btn btn-secondary"
-          onClick={() => setIsSystemArmed(!isSystemArmed)}
+          onClick={() => {
+            sensorService.requestPermission();
+            setIsSystemArmed(!isSystemArmed);
+          }}
           style={{
             marginTop: '0.85rem',
             padding: '0.5rem 1.5rem',
@@ -201,7 +230,7 @@ export const SafetyView: React.FC = () => {
             gap: '0.4rem',
           }}
         >
-          <ShieldCheck size={18} className="text-teal" /> {isSystemArmed ? 'ARM SYSTEM' : 'DISARM SYSTEM'}
+          <ShieldCheck size={18} className="text-teal" /> {isSystemArmed ? 'DISARM SYSTEM' : 'ARM SYSTEM'}
         </button>
       </div>
 
@@ -220,7 +249,7 @@ export const SafetyView: React.FC = () => {
                 Battery: <strong style={{ color: 'var(--teal-700)' }}>{batteryLevel}% {isCharging ? '• Charging' : '• Discharging'}</strong>
               </div>
               <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                Network: <strong>Good</strong> • Location: <strong>On</strong>
+                Network: <strong>{isOnline ? 'Online' : 'Offline'}</strong> • Location: <strong>{locationData?.isAvailable ? 'Ready' : 'Unavailable'}</strong>
               </div>
             </div>
           </div>
@@ -305,10 +334,15 @@ export const SafetyView: React.FC = () => {
         </div>
       </div>
 
-      {/* 6. OFFICIAL HELPLINES SECTION */}
+      {/* 6. OFFICIAL HELPLINES SECTION (DEMO-SAFE REFERENCE ONLY — DOES NOT DIAL) */}
       <div className="card" style={{ padding: '1rem', borderRadius: '18px' }}>
-        <div style={{ fontSize: '0.75rem', fontWeight: 900, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '0.75rem' }}>
-          OFFICIAL HELPLINES
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
+          <div style={{ fontSize: '0.75rem', fontWeight: 900, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+            OFFICIAL HELPLINES
+          </div>
+          <span style={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--text-muted)', backgroundColor: 'var(--slate-100)', padding: '2px 8px', borderRadius: '10px' }}>
+            Demo Info Only
+          </span>
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
@@ -318,9 +352,8 @@ export const SafetyView: React.FC = () => {
             { label: 'Fire Department', number: '101', badgeBg: '#fff3e0', color: '#f57c00' },
             { label: 'Ambulance', number: '108', badgeBg: '#e8f5e9', color: '#2e7d32' },
           ].map((line, idx) => (
-            <a
+            <div
               key={idx}
-              href={`tel:${line.number}`}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -328,7 +361,6 @@ export const SafetyView: React.FC = () => {
                 backgroundColor: 'var(--slate-100)',
                 padding: '0.65rem 0.85rem',
                 borderRadius: '12px',
-                textDecoration: 'none',
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
@@ -344,11 +376,11 @@ export const SafetyView: React.FC = () => {
                 <span style={{ fontSize: '0.95rem', fontWeight: 900, color: line.color }}>
                   {line.number}
                 </span>
-                <div style={{ width: '30px', height: '30px', borderRadius: '50%', backgroundColor: 'var(--teal-50)', color: 'var(--teal-600)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <div style={{ width: '30px', height: '30px', borderRadius: '50%', backgroundColor: 'var(--slate-200)', color: 'var(--slate-500)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                   <PhoneCall size={14} />
                 </div>
               </div>
-            </a>
+            </div>
           ))}
         </div>
       </div>

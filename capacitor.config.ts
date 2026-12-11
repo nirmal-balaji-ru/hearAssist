@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.aitam.hearassist',
+  appId: 'com.pscmr.hearassist',
   appName: 'HearAssist',
   webDir: 'dist'
 };

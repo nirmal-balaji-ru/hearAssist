@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
-import { ArrowLeft, ChevronRight, Shield, Vibrate, Volume2, Bell, Eye, Lock, Info, Mic } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Shield, Vibrate, Volume2, Bell, Eye, Lock, Info, Mic, BatteryCharging } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
 import { useApp } from '../../context/AppContext';
+import { BackgroundSos } from '../../services/backgroundSosService';
 import { Modal } from '../../components/common/Modal';
 import { ContactsConfig } from '../safety/ContactsConfig';
 
@@ -156,6 +158,18 @@ export const SettingsView: React.FC = () => {
               style={{ width: '22px', height: '22px', accentColor: 'var(--teal-600)' }}
             />
           </div>
+          {Capacitor.isNativePlatform() && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-full"
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', minHeight: '48px' }}
+              onClick={() => {
+                void BackgroundSos.requestBatteryOptimizationExemption?.();
+              }}
+            >
+              <BatteryCharging size={18} /> Allow Background SOS (Ignore Battery Optimization)
+            </button>
+          )}
           <button className="btn btn-primary btn-full" onClick={() => setActiveModal(null)}>
             Save & Close
           </button>
@@ -220,6 +234,16 @@ export const SettingsView: React.FC = () => {
               <option value="large">Large Text</option>
               <option value="xlarge">Extra Large Text</option>
             </select>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>High Contrast Mode</span>
+            <input
+              type="checkbox"
+              checked={preferences.highContrast}
+              onChange={(e) => updatePreferences({ ...preferences, highContrast: e.target.checked })}
+              style={{ width: '22px', height: '22px', accentColor: 'var(--teal-600)' }}
+            />
           </div>
 
           <button className="btn btn-primary btn-full" onClick={() => setActiveModal(null)}>

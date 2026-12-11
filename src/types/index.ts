@@ -27,6 +27,16 @@ export type SOSState =
   | 'no_contacts' 
   | 'permission_required';
 
+export type SmsDeliveryState =
+  | 'QUEUED'
+  | 'SENDING'
+  | 'ACCEPTED'
+  | 'DELIVERED'
+  | 'COMPOSER_OPENED'
+  | 'FAILED'
+  | 'CANCELLED'
+  | 'UNKNOWN';
+
 export interface LocationData {
   latitude: number | null;
   longitude: number | null;
@@ -34,13 +44,18 @@ export interface LocationData {
   accuracy: number | null;
   mapsUrl: string;
   isAvailable: boolean;
+  timestamp?: number;
+  stale?: boolean;
 }
 
 export interface SOSHistoryEvent {
   id: string;
+  eventId?: string;
   timestamp: number;
   type: 'manual' | 'automatic';
   status: 'sent' | 'cancelled' | 'failed';
+  deliveryState?: SmsDeliveryState;
+  dispatchMethod?: string;
   contactsNotifiedCount: number;
   locationString: string;
   notes?: string;
@@ -132,6 +147,8 @@ export interface TranscriptEntry {
   id: string;
   speaker: 'other' | 'you';
   text: string;
+  translatedText?: string;
+  targetLanguage?: string;
   timestamp: string;
   isFinal: boolean;
   sha256Hash?: string; // Cryptographic SHA-256 integrity hash for STT and TTS transcripts

@@ -5,12 +5,14 @@
 # For more details, see
 #   http://developer.android.com/guide/developing/tools/proguard.html
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Preserve Capacitor custom plugins, @PluginMethod/@PermissionCallback annotations, and receivers under R8
+-keepattributes *Annotation*
+-keep class com.pscmr.hearassist.** { *; }
+-keep class com.google.mediapipe.** { *; }
+-keepclassmembers class * extends com.getcapacitor.Plugin {
+    @com.getcapacitor.PluginMethod <methods>;
+    @com.getcapacitor.annotation.PermissionCallback <methods>;
+}
 
 # Uncomment this to preserve the line number information for
 # debugging stack traces.

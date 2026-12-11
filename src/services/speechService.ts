@@ -2,6 +2,7 @@
 
 import { TextToSpeech } from '@capacitor-community/text-to-speech';
 import { computeSha256Sync, verifySha256 } from './cryptoUtils';
+import { blobToBase64, isAiProxyConfigured, postToAiProxy } from './aiProxyClient';
 
 export interface SpeechRecognitionResultPayload {
   partialTranscript: string;
@@ -43,16 +44,38 @@ class SpeechService implements SpeechRecognitionEngine {
 
   // Watchdog Liveness & Auto-Heal Loop
   private heartbeatTimer: any = null;
+  private silenceTimer: any = null;
   private isCurrentlyActive = false;
+  private consecutiveNetworkErrors = 0;
+
+  // Cloud STT (MediaRecorder + Sarvam saaras:v4 -> Groq whisper-large-v3-turbo fallback)
+  private cloudMediaStream: MediaStream | null = null;
+  private cloudRecorder: MediaRecorder | null = null;
+  private cloudSegmentTimer: ReturnType<typeof setTimeout> | null = null;
+  private useCloudSttMode = false;
+  private lastCloudError: string | null = null;
 
   constructor() {
     this.recreateRecognition();
   }
 
-  public isSupported(): boolean {
+  public isWebSpeechSupported(): boolean {
     if (typeof window === 'undefined') return false;
     const win = window as IWindowSpeech;
     return !!(win.SpeechRecognition || win.webkitSpeechRecognition);
+  }
+
+  public isCloudSttSupported(): boolean {
+    return (
+      typeof window !== 'undefined' &&
+      typeof MediaRecorder !== 'undefined' &&
+      !!navigator.mediaDevices?.getUserMedia &&
+      isAiProxyConfigured()
+    );
+  }
+
+  public isSupported(): boolean {
+    return this.isWebSpeechSupported() || this.isCloudSttSupported();
   }
 
   // Watchdog loop checks every 1.5s while in 'listening' mode
@@ -87,7 +110,7 @@ class SpeechService implements SpeechRecognitionEngine {
   }
 
   private recreateRecognition(): void {
-    if (!this.isSupported()) return;
+    if (!this.isWebSpeechSupported()) return;
 
     if (this.recognition) {
       try {
@@ -114,6 +137,7 @@ class SpeechService implements SpeechRecognitionEngine {
     this.recognition.onstart = () => {
       this.status = 'listening';
       this.isCurrentlyActive = true;
+      this.consecutiveNetworkErrors = 0;
       if (this.onStatusCb) this.onStatusCb('listening');
     };
 
@@ -133,13 +157,47 @@ class SpeechService implements SpeechRecognitionEngine {
 
     this.recognition.onerror = (event: any) => {
       this.isCurrentlyActive = false;
-      if (event.error === 'aborted' || event.error === 'no-speech' || event.error === 'network') {
+      if (event.error === 'aborted' || event.error === 'no-speech') {
         if (this.status === 'listening') {
           setTimeout(() => {
             if (this.status === 'listening' && !this.isCurrentlyActive) {
               this.recreateAndStart();
             }
-          }, 200);
+          }, 250);
+        }
+        return;
+      }
+
+      if (event.error === 'network') {
+        this.consecutiveNetworkErrors += 1;
+        if (this.consecutiveNetworkErrors >= 3 && this.onErrorCb) {
+          this.onErrorCb('Speech recognition network error. Check internet connection.');
+        }
+        if (this.status === 'listening') {
+          const backoffMs = Math.min(3000, 400 * this.consecutiveNetworkErrors);
+          setTimeout(() => {
+            if (this.status === 'listening' && !this.isCurrentlyActive) {
+              this.recreateAndStart();
+            }
+          }, backoffMs);
+        }
+        return;
+      }
+
+      if (
+        event.error === 'not-allowed' ||
+        event.error === 'service-not-allowed' ||
+        event.error === 'audio-capture'
+      ) {
+        this.status = 'stopped';
+        this.stopWatchdog();
+        if (this.onStatusCb) this.onStatusCb('stopped');
+        if (this.onErrorCb) {
+          this.onErrorCb(
+            event.error === 'audio-capture'
+              ? 'Microphone hardware busy or unavailable.'
+              : 'Microphone permission denied. Tap Allow to enable speech recognition.'
+          );
         }
         return;
       }
@@ -151,7 +209,10 @@ class SpeechService implements SpeechRecognitionEngine {
     };
 
     // PROVEN ACCURATE WEB SPEECH API STT PARSER WITH CLEAN PHRASE DEDUPLICATION
-    let silenceTimer: any = null;
+    if (this.silenceTimer) {
+      clearTimeout(this.silenceTimer);
+      this.silenceTimer = null;
+    }
 
     const deduplicateText = (str: string): string => {
       const words = str.trim().split(/\s+/);
@@ -191,9 +252,9 @@ class SpeechService implements SpeechRecognitionEngine {
         }
 
         // SILENCE COMMIT TIMER (1200ms of no new speech commits sentence cleanly)
-        if (silenceTimer) clearTimeout(silenceTimer);
-        silenceTimer = setTimeout(() => {
-          if (this.onFinalCb && partialStr) {
+        if (this.silenceTimer) clearTimeout(this.silenceTimer);
+        this.silenceTimer = setTimeout(() => {
+          if (this.onFinalCb && partialStr && this.status === 'listening') {
             const sha256Hash = computeSha256Sync(partialStr);
             this.lastFinalText = partialStr;
             this.onFinalCb(partialStr, sha256Hash);
@@ -202,7 +263,10 @@ class SpeechService implements SpeechRecognitionEngine {
       }
 
       if (finalTranscript.trim()) {
-        if (silenceTimer) clearTimeout(silenceTimer);
+        if (this.silenceTimer) {
+          clearTimeout(this.silenceTimer);
+          this.silenceTimer = null;
+        }
         const cleanText = deduplicateText(finalTranscript);
         if (cleanText) {
           const sha256Hash = computeSha256Sync(cleanText);
@@ -211,6 +275,139 @@ class SpeechService implements SpeechRecognitionEngine {
         }
       }
     };
+  }
+
+  private async transcribeAudioBlob(blob: Blob): Promise<string | null> {
+    if (blob.size < 1400) return '';
+    this.lastCloudError = null;
+
+    if (!isAiProxyConfigured()) {
+      this.lastCloudError =
+        'Cloud Speech backend is not configured (set VITE_API_BASE_URL). Use on-device Speech Recognition where supported.';
+      return null;
+    }
+
+    const ext = blob.type.includes('mp4') ? 'mp4' : blob.type.includes('ogg') ? 'ogg' : 'webm';
+    const audioBase64 = await blobToBase64(blob);
+    const res = await postToAiProxy<{ text?: string }>(
+      '/api/stt',
+      {
+        audioBase64,
+        mimeType: blob.type || 'audio/webm',
+        filename: `speech.${ext}`,
+      },
+      7500
+    );
+
+    if (!res.ok) {
+      this.lastCloudError = res.error || 'Speech API proxy not responding. Check internet connection.';
+      return null;
+    }
+
+    return res.data?.text?.trim() || '';
+  }
+
+  private async startCloudSttLoop(): Promise<void> {
+    try {
+      if (typeof MediaRecorder === 'undefined') {
+        throw new Error('Audio recording is not supported on this device.');
+      }
+
+      // Brief delay so Android releases the mic from Safety soundClassifier on tab switch
+      await new Promise((resolve) => setTimeout(resolve, 180));
+      if (this.status !== 'listening') return;
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+
+      // If user left the tab or stopped listening while permission prompt was open, release mic immediately
+      if (this.status !== 'listening') {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      this.cloudMediaStream = stream;
+
+      const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+      const supportedMime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m));
+
+      const recordNextSegment = () => {
+        if (this.status !== 'listening' || !this.cloudMediaStream) return;
+
+        const chunks: BlobPart[] = [];
+        const recorder = supportedMime
+          ? new MediaRecorder(this.cloudMediaStream, { mimeType: supportedMime })
+          : new MediaRecorder(this.cloudMediaStream);
+        this.cloudRecorder = recorder;
+
+        recorder.ondataavailable = (e) => {
+          if (e.data && e.data.size > 0) chunks.push(e.data);
+        };
+
+        recorder.onstop = async () => {
+          const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+          if (this.status === 'listening') {
+            recordNextSegment();
+          }
+
+          if (blob.size >= 1800) {
+            if (this.onPartialCb && this.status === 'listening') {
+              this.onPartialCb('Processing speech...');
+            }
+            const transcript = await this.transcribeAudioBlob(blob);
+            if (this.status !== 'listening') return;
+
+            if (transcript && transcript.length > 0 && this.onFinalCb) {
+              const sha256Hash = computeSha256Sync(transcript);
+              this.lastFinalText = transcript;
+              if (this.onErrorCb) this.onErrorCb('');
+              this.onFinalCb(transcript, sha256Hash);
+            } else if (transcript === null && this.lastCloudError) {
+              if (this.onPartialCb) this.onPartialCb('');
+              if (this.onErrorCb) this.onErrorCb(this.lastCloudError);
+            } else {
+              if (this.onPartialCb) this.onPartialCb('');
+              if (this.onErrorCb) this.onErrorCb('');
+            }
+          }
+        };
+
+        recorder.start();
+        this.cloudSegmentTimer = setTimeout(() => {
+          if (recorder.state === 'recording') {
+            recorder.stop();
+          }
+        }, 2000);
+      };
+
+      recordNextSegment();
+    } catch (err: any) {
+      this.status = 'stopped';
+      if (this.onStatusCb) this.onStatusCb('stopped');
+      if (this.onErrorCb) {
+        this.onErrorCb(`Microphone error: ${err?.message || 'Permission denied'}`);
+      }
+    }
+  }
+
+  private stopCloudSttLoop(): void {
+    if (this.cloudSegmentTimer) {
+      clearTimeout(this.cloudSegmentTimer);
+      this.cloudSegmentTimer = null;
+    }
+    if (this.cloudRecorder && this.cloudRecorder.state === 'recording') {
+      try {
+        this.cloudRecorder.stop();
+      } catch {}
+    }
+    this.cloudRecorder = null;
+    if (this.cloudMediaStream) {
+      try {
+        this.cloudMediaStream.getTracks().forEach((t) => t.stop());
+      } catch {}
+      this.cloudMediaStream = null;
+    }
   }
 
   public startListening(
@@ -224,11 +421,25 @@ class SpeechService implements SpeechRecognitionEngine {
     this.onErrorCb = onError || null;
     this.onStatusCb = onStatus || null;
 
+    if (!this.isSupported()) {
+      this.status = 'stopped';
+      if (this.onStatusCb) this.onStatusCb('stopped');
+      if (this.onErrorCb) this.onErrorCb('Speech recognition is not supported in this browser.');
+      return false;
+    }
+
     this.status = 'listening';
     if (this.onStatusCb) this.onStatusCb('listening');
 
-    this.recreateAndStart();
-    this.startWatchdog();
+    // Use Web Speech API when available (desktop Chrome/Edge), or Cloud AI STT (Sarvam + Groq) on Android WebView / unsupported browsers
+    if (this.isWebSpeechSupported()) {
+      this.useCloudSttMode = false;
+      this.recreateAndStart();
+      this.startWatchdog();
+    } else {
+      this.useCloudSttMode = true;
+      this.startCloudSttLoop();
+    }
     return true;
   }
 
@@ -236,6 +447,11 @@ class SpeechService implements SpeechRecognitionEngine {
     this.status = 'stopped';
     this.isCurrentlyActive = false;
     this.stopWatchdog();
+    if (this.silenceTimer) {
+      clearTimeout(this.silenceTimer);
+      this.silenceTimer = null;
+    }
+    this.stopCloudSttLoop();
 
     if (this.recognition) {
       try {
@@ -254,6 +470,11 @@ class SpeechService implements SpeechRecognitionEngine {
     this.status = 'paused';
     this.isCurrentlyActive = false;
     this.stopWatchdog();
+    if (this.silenceTimer) {
+      clearTimeout(this.silenceTimer);
+      this.silenceTimer = null;
+    }
+    this.stopCloudSttLoop();
 
     if (this.recognition) {
       try {
@@ -267,8 +488,12 @@ class SpeechService implements SpeechRecognitionEngine {
     if (this.status === 'paused') {
       this.status = 'listening';
       if (this.onStatusCb) this.onStatusCb('listening');
-      this.recreateAndStart();
-      this.startWatchdog();
+      if (this.useCloudSttMode) {
+        this.startCloudSttLoop();
+      } else {
+        this.recreateAndStart();
+        this.startWatchdog();
+      }
     }
   }
 

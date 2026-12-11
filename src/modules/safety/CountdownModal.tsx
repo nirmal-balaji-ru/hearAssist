@@ -13,6 +13,7 @@ export const CountdownModal: React.FC = () => {
     contacts,
     locationData,
     lastRelayoStatus,
+    lastDeliveryState,
     setActiveTab,
   } = useApp();
 
@@ -25,8 +26,8 @@ export const CountdownModal: React.FC = () => {
   const isFailed = sosState === 'failed';
   const isNoContacts = sosState === 'no_contacts';
 
-  // Calculate SVG circular progress ring stroke offset
-  const maxSeconds = 9;
+  // Calculate SVG circular progress ring stroke offset (matches 5s countdown in AppContext)
+  const maxSeconds = 5;
   const radius = 54;
   const circumference = 2 * Math.PI * radius;
   const progressRatio = Math.max(0, Math.min(1, sosCountdownSeconds / maxSeconds));
@@ -43,6 +44,10 @@ export const CountdownModal: React.FC = () => {
     >
       <div
         className="modal-container"
+        role="alertdialog"
+        aria-modal="true"
+        aria-live="assertive"
+        aria-label="Emergency SOS status"
         style={{
           backgroundColor: '#ffffff',
           borderRadius: '32px',
@@ -197,22 +202,27 @@ export const CountdownModal: React.FC = () => {
           </>
         )}
 
-        {/* STATE 4: SENT */}
+        {/* STATE 4: SENT (CARRIER ACCEPTED / DELIVERED) */}
         {isSent && (
           <>
             <div style={{ width: '72px', height: '72px', borderRadius: '50%', backgroundColor: '#e6f4ea', color: 'var(--teal-600)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <CheckCircle2 size={40} />
             </div>
-            <h2 style={{ fontSize: '1.5rem', fontWeight: 900, color: 'var(--teal-700)', margin: 0 }}>
-              ✓ SOS Alert Sent!
+            <h2 style={{ fontSize: '1.35rem', fontWeight: 900, color: 'var(--teal-700)', margin: 0 }}>
+              {lastDeliveryState === 'DELIVERED' ? '✓ SOS Delivered!' : '✓ SOS Dispatched (Accepted)'}
             </h2>
             <p style={{ fontSize: '0.875rem', color: '#64748b', margin: 0 }}>
-              Emergency SMS sent directly from your SIM to {contacts.length} contact{contacts.length > 1 ? 's' : ''}.
+              {lastDeliveryState === 'DELIVERED'
+                ? `Confirmed delivery to ${contacts.length} contact${contacts.length > 1 ? 's' : ''}.`
+                : `Carrier accepted SOS SMS for your saved emergency contact${contacts.length > 1 ? 's' : ''}.`}
             </p>
 
             <div style={{ backgroundColor: '#f8fafc', borderRadius: '14px', padding: '0.75rem 0.9rem', width: '100%', textAlign: 'left', fontSize: '0.8rem', border: '1px solid #e2e8f0' }}>
               <div style={{ fontWeight: 800, color: '#0f172a' }}>
-                Status: {lastRelayoStatus}
+                State: {lastDeliveryState || 'ACCEPTED'}
+              </div>
+              <div style={{ color: '#475569', marginTop: '3px' }}>
+                {lastRelayoStatus}
               </div>
               {locationData?.mapsUrl && (
                 <a href={locationData.mapsUrl} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--teal-700)', textDecoration: 'underline', fontWeight: 700, marginTop: '4px', display: 'block' }}>
@@ -227,14 +237,14 @@ export const CountdownModal: React.FC = () => {
           </>
         )}
 
-        {/* STATE 5: FAILED */}
+        {/* STATE 5: FAILED OR USER-MEDIATED COMPOSER */}
         {isFailed && (
           <>
-            <div style={{ width: '72px', height: '72px', borderRadius: '50%', backgroundColor: '#ffebee', color: '#ef4444', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <div style={{ width: '72px', height: '72px', borderRadius: '50%', backgroundColor: lastDeliveryState === 'COMPOSER_OPENED' ? '#fef3c7' : '#ffebee', color: lastDeliveryState === 'COMPOSER_OPENED' ? '#d97706' : '#ef4444', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <AlertTriangle size={40} />
             </div>
-            <h2 style={{ fontSize: '1.4rem', fontWeight: 900, color: '#ef4444', margin: 0 }}>
-              SOS Could Not Be Sent
+            <h2 style={{ fontSize: '1.35rem', fontWeight: 900, color: lastDeliveryState === 'COMPOSER_OPENED' ? '#b45309' : '#ef4444', margin: 0 }}>
+              {lastDeliveryState === 'COMPOSER_OPENED' ? 'SMS App Opened — Tap Send' : 'SOS Could Not Be Sent'}
             </h2>
             <p style={{ fontSize: '0.85rem', color: '#64748b', margin: 0 }}>
               {lastRelayoStatus || 'Check device network or SIM connection.'}

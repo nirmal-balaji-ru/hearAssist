@@ -3,7 +3,6 @@ import { ArrowLeft, Bell, Volume2, PhoneCall, Clock, Check, Plus, Activity } fro
 import { useApp } from '../../context/AppContext';
 import { hapticService } from '../../services/hapticService';
 import { soundClassifier } from '../../services/soundClassifier';
-import { speechService } from '../../services/speechService';
 import { Modal } from '../../components/common/Modal';
 
 export const AwarenessView: React.FC = () => {
@@ -12,7 +11,11 @@ export const AwarenessView: React.FC = () => {
     toggleSoundMonitoring,
     alertsHistory,
     activeAlert,
+    clearAlertsHistory,
     setActiveTab,
+    reminders,
+    toggleReminderStatus,
+    addReminderTimer,
   } = useApp();
 
   // Feature Toggle States
@@ -23,72 +26,19 @@ export const AwarenessView: React.FC = () => {
   const [liveVolume, setLiveVolume] = useState(0);
 
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval>;
-    if (isSoundMonitoringActive) {
-      interval = setInterval(() => {
-        setLiveVolume(soundClassifier.getLiveVolume());
-      }, 100);
-    } else {
-      setLiveVolume(0);
-    }
-    return () => {
-      if (interval) clearInterval(interval);
-    };
+    if (!isSoundMonitoringActive) return;
+    const interval = setInterval(() => {
+      setLiveVolume(soundClassifier.getLiveVolume());
+    }, 100);
+    return () => clearInterval(interval);
   }, [isSoundMonitoringActive]);
 
-  interface ReminderItem {
-    id: string;
-    title: string;
-    time: string;
-    status: 'active' | 'done' | 'pending';
-    icon: string;
-    remainingSeconds?: number;
-    initialSeconds?: number;
-  }
-
-  // Home Reminders State
-  const [reminders, setReminders] = useState<ReminderItem[]>([
-    { id: 'rem-1', title: 'Laundry', time: 'Completed • 10 mins ago', status: 'done', icon: '🧺' },
-    { id: 'rem-2', title: 'Cooking (Oven)', time: '01:00 remaining', status: 'active', icon: '🍳', remainingSeconds: 60, initialSeconds: 60 },
-    { id: 'rem-3', title: 'Water Plants', time: 'Tomorrow, 9:00 AM', status: 'pending', icon: '🪴' },
-  ]);
+  const displayedVolume = isSoundMonitoringActive ? liveVolume : 0;
 
   // Add Reminder Modal State
   const [isAddReminderOpen, setIsAddReminderOpen] = useState(false);
   const [newReminderTitle, setNewReminderTitle] = useState('');
-  const [newReminderTime, setNewReminderTime] = useState('');
-
-  // LIVE REAL-TIME TIMER COUNTDOWN TICK (EVERY 1 SECOND)
-  useEffect(() => {
-    const timerInterval = setInterval(() => {
-      setReminders((prev) =>
-        prev.map((item) => {
-          if (item.status === 'active' && typeof item.remainingSeconds === 'number') {
-            if (item.remainingSeconds > 1) {
-              const nextSec = item.remainingSeconds - 1;
-              const mins = Math.floor(nextSec / 60);
-              const secs = nextSec % 60;
-              const formattedTime = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')} remaining`;
-              return { ...item, remainingSeconds: nextSec, time: formattedTime };
-            } else if (item.remainingSeconds === 1) {
-              // TIMER EXPIRED! TRIGGER LOUD ALARM & VIBRATION
-              hapticService.vibrate([800, 150, 800, 150, 1000]);
-              speechService.speak(`Attention! It is time to ${item.title}!`, 1.0);
-              return {
-                ...item,
-                remainingSeconds: 0,
-                status: 'done',
-                time: `⏰ ALARM FINISHED! Time to ${item.title}`,
-              };
-            }
-          }
-          return item;
-        })
-      );
-    }, 1000);
-
-    return () => clearInterval(timerInterval);
-  }, []);
+  const [newReminderTime, setNewReminderTime] = useState('1 min');
 
   const handleToggleSoundMonitoring = async () => {
     hapticService.vibrate(30);
@@ -96,35 +46,12 @@ export const AwarenessView: React.FC = () => {
   };
 
   const handleToggleReminderStatus = (id: string) => {
-    hapticService.vibrate(20);
-    setReminders((prev) =>
-      prev.map((item) => {
-        if (item.id === id) {
-          const nextStatus = item.status === 'done' ? 'active' : 'done';
-          return { ...item, status: nextStatus };
-        }
-        return item;
-      })
-    );
+    toggleReminderStatus(id);
   };
 
   const handleAddPresetTimer = (title: string, seconds: number, icon: string) => {
     hapticService.vibrate(30);
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    const initialTimeStr = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')} remaining`;
-
-    const newRem: ReminderItem = {
-      id: `rem-${Date.now()}`,
-      title: title,
-      time: initialTimeStr,
-      status: 'active',
-      icon: icon,
-      remainingSeconds: seconds,
-      initialSeconds: seconds,
-    };
-
-    setReminders((prev) => [newRem, ...prev]);
+    addReminderTimer(title, seconds, icon);
     setIsAddReminderOpen(false);
   };
 
@@ -141,23 +68,9 @@ export const AwarenessView: React.FC = () => {
     else if (timeInput.toLowerCase().includes('2 min')) totalSeconds = 120;
     else if (timeInput.toLowerCase().includes('5 min')) totalSeconds = 300;
 
-    const mins = Math.floor(totalSeconds / 60);
-    const secs = totalSeconds % 60;
-    const initialTimeStr = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')} remaining`;
-
-    const newRem: ReminderItem = {
-      id: `rem-${Date.now()}`,
-      title: title,
-      time: initialTimeStr,
-      status: 'active',
-      icon: '⏰',
-      remainingSeconds: totalSeconds,
-      initialSeconds: totalSeconds,
-    };
-
-    setReminders((prev) => [newRem, ...prev]);
+    addReminderTimer(title, totalSeconds, '⏰');
     setNewReminderTitle('');
-    setNewReminderTime('');
+    setNewReminderTime('1 min');
     setIsAddReminderOpen(false);
   };
 
@@ -253,14 +166,14 @@ export const AwarenessView: React.FC = () => {
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', borderTop: '1px solid var(--teal-100)', paddingTop: '0.65rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.725rem', fontWeight: 800, color: 'var(--teal-800)' }}>
               <span>🔊 Real-Time Microphone Decibel Input</span>
-              <span>{liveVolume}% Volume Level</span>
+              <span>{displayedVolume}% Volume Level</span>
             </div>
             <div style={{ width: '100%', height: '10px', backgroundColor: 'var(--teal-100)', borderRadius: '6px', overflow: 'hidden' }}>
               <div
                 style={{
                   height: '100%',
-                  width: `${Math.max(4, liveVolume)}%`,
-                  backgroundColor: liveVolume > 50 ? '#ef4444' : liveVolume > 25 ? '#f59e0b' : 'var(--teal-600)',
+                  width: `${Math.max(4, displayedVolume)}%`,
+                  backgroundColor: displayedVolume > 50 ? '#ef4444' : displayedVolume > 25 ? '#f59e0b' : 'var(--teal-600)',
                   transition: 'width 0.15s ease',
                   borderRadius: '6px',
                 }}
@@ -444,13 +357,36 @@ export const AwarenessView: React.FC = () => {
 
       {/* 6. RECENT ACTIVITY LOG */}
       <div>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.65rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.65rem', gap: '0.5rem' }}>
           <h2 style={{ fontSize: '1rem', fontWeight: 900, color: 'var(--text-primary)', margin: 0 }}>
             Recent Real-Time Activity Log
           </h2>
-          <span style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--teal-600)' }}>
-            {alertsHistory.length} Events Recorded
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexShrink: 0 }}>
+            <span style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--teal-600)' }}>
+              {alertsHistory.length} Event{alertsHistory.length === 1 ? '' : 's'}
+            </span>
+            {alertsHistory.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  hapticService.vibrate(20);
+                  clearAlertsHistory();
+                }}
+                style={{
+                  fontSize: '0.7rem',
+                  fontWeight: 800,
+                  color: '#dc2626',
+                  backgroundColor: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  borderRadius: '8px',
+                  padding: '0.2rem 0.5rem',
+                  cursor: 'pointer',
+                }}
+              >
+                Clear
+              </button>
+            )}
+          </div>
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
@@ -466,14 +402,15 @@ export const AwarenessView: React.FC = () => {
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
+                  gap: '0.65rem',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                  <div style={{ width: '34px', height: '34px', borderRadius: '10px', backgroundColor: item.severity === 'critical' ? '#ffebee' : 'var(--teal-50)', color: item.severity === 'critical' ? '#e53935' : 'var(--teal-600)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', minWidth: 0, flex: 1 }}>
+                  <div style={{ width: '34px', height: '34px', borderRadius: '10px', backgroundColor: item.severity === 'critical' ? '#ffebee' : 'var(--teal-50)', color: item.severity === 'critical' ? '#e53935' : 'var(--teal-600)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                     <Bell size={18} />
                   </div>
-                  <div>
-                    <div style={{ fontSize: '0.85rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: '0.85rem', fontWeight: 800, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {item.title}
                     </div>
                     <div style={{ fontSize: '0.725rem', color: 'var(--text-muted)', marginTop: '1px' }}>
@@ -482,8 +419,8 @@ export const AwarenessView: React.FC = () => {
                   </div>
                 </div>
 
-                <div style={{ textAlign: 'right' }}>
-                  <span style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)' }}>
+                <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                  <span style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
                     {new Date(item.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                   </span>
                 </div>
@@ -576,6 +513,20 @@ export const AwarenessView: React.FC = () => {
               onChange={(e) => setNewReminderTitle(e.target.value)}
               required
             />
+          </div>
+
+          <div>
+            <label className="form-label">Timer Duration:</label>
+            <select
+              className="form-input"
+              value={newReminderTime}
+              onChange={(e) => setNewReminderTime(e.target.value)}
+            >
+              <option value="30 sec">30 Seconds</option>
+              <option value="1 min">1 Minute</option>
+              <option value="2 min">2 Minutes</option>
+              <option value="5 min">5 Minutes</option>
+            </select>
           </div>
 
           {/* Quick Preset Timer Buttons */}

@@ -1,6 +1,7 @@
 // HearAssist AI Educational Assistant & Multi-Key Rotation Engine
 
 import type { Flashcard, QuizQuestion } from '../types';
+import { isAiProxyConfigured, postToAiProxy } from './aiProxyClient';
 
 export const HEARASSIST_SYSTEM_PROMPT = `
 You are HearAssist Assistant, an accessible, friendly, and educational AI assistant inside the HearAssist mobile ecosystem.
@@ -14,84 +15,23 @@ Key Behavioral Guidelines:
 `;
 
 class HearAssistAiService {
-  // Pool of 10 Groq API Keys for automatic rotation & rate-limit fallback
-  private groqKeys: string[] = (
-    import.meta.env.VITE_GROQ_API_KEYS ||
-    import.meta.env.VITE_GROQ_API_KEY ||
-    ''
-  ).split(',').map((k: string) => k.trim()).filter(Boolean);
-
-  private geminiApiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
-
-  // Active Key Index for round-robin rotation
-  private currentGroqKeyIdx = 0;
-
-  private getNextGroqKey(): string {
-    if (this.groqKeys.length === 0) return '';
-    const key = this.groqKeys[this.currentGroqKeyIdx];
-    this.currentGroqKeyIdx = (this.currentGroqKeyIdx + 1) % this.groqKeys.length;
-    return key;
-  }
-
-  // 1. Chat Response Generator (Multi-Key Groq Pool -> Gemini -> Local Fallback)
+  // 1. Chat Response Generator (Secure Backend Proxy -> Educational Local Fallback)
   public async sendChatMessage(userMessage: string, contextTopic = 'Emergency & Accessibility'): Promise<string> {
     const trimmed = userMessage.trim();
     if (!trimmed) return "Please type a question about sign language or communication.";
 
-    // Tier 1: Try Groq API Key Pool with automatic key rotation & retry
-    for (let attempt = 0; attempt < Math.min(this.groqKeys.length, 3); attempt++) {
-      const apiKey = this.getNextGroqKey();
-      if (!apiKey) break;
-
-      try {
-        const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${apiKey}`,
-          },
-          body: JSON.stringify({
-            model: 'llama-3.3-70b-versatile',
-            messages: [
-              { role: 'system', content: HEARASSIST_SYSTEM_PROMPT },
-              { role: 'user', content: `Current Learning Topic Context: ${contextTopic}\nUser Question: ${trimmed}` },
-            ],
-            temperature: 0.6,
-          }),
-        });
-
-        if (response.ok) {
-          const data = await response.json();
-          const reply = data.choices?.[0]?.message?.content;
-          if (reply) return reply;
-        } else {
-          console.warn(`Groq key index ${this.currentGroqKeyIdx} rate limited or failed, rotating key...`);
-        }
-      } catch (err) {
-        console.warn('Groq API call error, trying next key:', err);
-      }
-    }
-
-    // Tier 2: Try Gemini API
-    if (this.geminiApiKey) {
-      try {
-        const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${this.geminiApiKey}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{
-              parts: [{ text: `${HEARASSIST_SYSTEM_PROMPT}\n\nCurrent Learning Topic Context: ${contextTopic}\n\nUser Question: ${trimmed}` }]
-            }]
-          }),
-        });
-
-        if (response.ok) {
-          const data = await response.json();
-          const reply = data.candidates?.[0]?.content?.parts?.[0]?.text;
-          if (reply) return reply;
-        }
-      } catch (err) {
-        console.warn('Gemini API call error:', err);
+    if (isAiProxyConfigured()) {
+      const res = await postToAiProxy<{ reply?: string }>(
+        '/api/chat',
+        {
+          message: trimmed,
+          contextTopic,
+          systemPrompt: HEARASSIST_SYSTEM_PROMPT,
+        },
+        7500
+      );
+      if (res.ok && res.data?.reply) {
+        return res.data.reply;
       }
     }
 

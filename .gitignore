@@ -1,6 +1,10 @@
-# Environment variables
+# Environment variables & secrets
 .env
 .env.*
+backend/.env
+android/keystore.properties
+*.jks
+*.keystore
 
 # Logs
 logs

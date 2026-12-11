@@ -1,14 +1,23 @@
 import React from 'react';
-import { Bell, ChevronRight, Volume2, MessageSquare, BookOpen, Calendar, PhoneCall, Car, ArrowRight } from 'lucide-react';
+import { Bell, ChevronRight, Volume2, MessageSquare, BookOpen, Calendar, AlertTriangle, Car, ArrowRight, ShieldAlert } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { hapticService } from '../../services/hapticService';
+import { TirthaEmpowermentCard } from '../../components/common/TirthaEmpowermentCard';
 
 export const DashboardView: React.FC = () => {
-  const { setActiveTab, alertsHistory, userProfile } = useApp();
+  const { setActiveTab, alertsHistory, sosHistory, userProfile, reminders } = useApp();
 
-  // Calculate real awareness metrics from alertsHistory or defaults
-  const doorbellCount = alertsHistory.filter((a) => a.category === 'doorbell').length || 1;
-  const hornCount = alertsHistory.filter((a) => a.category === 'horn').length || 1;
+  const activeRemindersText = reminders
+    .filter((r) => r.status !== 'done')
+    .slice(0, 2)
+    .map((r) => `${r.title} (${r.time})`)
+    .join(' • ') || 'All home reminders completed';
+
+  // Calculate real awareness metrics from alertsHistory & sosHistory
+  const criticalCount = alertsHistory.filter((a) => a.severity === 'critical').length;
+  const doorbellCount = alertsHistory.filter((a) => a.category === 'doorbell').length;
+  const hornCount = alertsHistory.filter((a) => a.category === 'horn').length;
+  const sosCount = sosHistory.length;
 
   // Handle Quick Action Card Clicks with Haptic Feedback
   const handleQuickAction = (targetTab: 'safety' | 'awareness' | 'communication' | 'learn' | 'settings') => {
@@ -189,10 +198,10 @@ export const DashboardView: React.FC = () => {
           Awareness at a Glance
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.45rem', overflowX: 'auto', paddingBottom: '0.2rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.65rem' }}>
           {[
-            { label: 'Missed Calls Today', count: 2, icon: PhoneCall, bg: '#e8f5e9', color: '#2e7d32' },
-            { label: 'Important Messages', count: 3, icon: MessageSquare, bg: '#e3f2fd', color: '#1565c0' },
+            { label: 'Critical Sirens', count: criticalCount, icon: AlertTriangle, bg: '#ffebee', color: '#c62828' },
+            { label: 'SOS Events', count: sosCount, icon: ShieldAlert, bg: '#e3f2fd', color: '#1565c0' },
             { label: 'Doorbell Detected', count: doorbellCount, icon: Bell, bg: '#f3e5f5', color: '#7b1fa2' },
             { label: 'Vehicle Horns', count: hornCount, icon: Car, bg: '#fff3e0', color: '#e65100' },
           ].map((item, idx) => (
@@ -253,7 +262,7 @@ export const DashboardView: React.FC = () => {
               Home Reminders
             </div>
             <div style={{ fontSize: '0.725rem', color: 'var(--text-muted)', marginTop: '1px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              Check door lock at 10:00 PM • Medicine at 9:00 PM
+              {activeRemindersText}
             </div>
           </div>
         </div>
@@ -344,7 +353,7 @@ export const DashboardView: React.FC = () => {
               Continue Learning
             </div>
             <div style={{ fontSize: '0.725rem', color: 'var(--teal-700)', marginTop: '1px' }}>
-              Emergency Signs • 7/10 Completed
+              Emergency Signs • Flashcards & Quiz
             </div>
           </div>
         </div>
@@ -353,6 +362,9 @@ export const DashboardView: React.FC = () => {
           Resume <ArrowRight size={12} />
         </button>
       </div>
+
+      {/* 8. PROJECT TIRTHA EMPOWERMENT HUB ENTRY POINT */}
+      <TirthaEmpowermentCard />
     </div>
   );
 };

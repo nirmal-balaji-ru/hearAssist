@@ -145,3 +145,44 @@ h3 { font-size: var(--font-size-lg); }
 @keyframes spin {
   to { transform: rotate(360deg); }
 }
+
+@keyframes ping {
+  75%, 100% {
+    transform: scale(1.25);
+    opacity: 0;
+  }
+}
+
+@keyframes slide-down {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -18px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@keyframes splash-progress {
+  from { width: 0%; }
+  to { width: 100%; }
+}
+
+/* High Contrast Accessibility Mode */
+.high-contrast {
+  --bg-main: #ffffff;
+  --bg-card: #ffffff;
+  --border-card: #0f172a;
+  --text-primary: #000000;
+  --text-secondary: #0f172a;
+  --text-muted: #1e293b;
+  --teal-600: #00695c;
+  --teal-700: #004d40;
+}
+
+.high-contrast .card,
+.high-contrast .settings-row,
+.high-contrast .app-navbar {
+  border: 2px solid #0f172a !important;
+}

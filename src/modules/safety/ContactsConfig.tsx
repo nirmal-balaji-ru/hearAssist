@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { UserPlus, Trash2, Phone, ShieldCheck } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { validateEmergencyContact } from '../../services/contactValidation';
 import type { EmergencyContact } from '../../types';
 
 export const ContactsConfig: React.FC = () => {
@@ -9,15 +10,21 @@ export const ContactsConfig: React.FC = () => {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [relationship, setRelationship] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
 
   const handleAddContact = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !phone.trim()) return;
+    const validation = validateEmergencyContact(name, phone, contacts);
+    if (!validation.valid) {
+      setFormError(validation.error || 'Please check contact details.');
+      return;
+    }
 
+    setFormError(null);
     const newContact: EmergencyContact = {
       id: `contact-${Date.now()}`,
       name: name.trim(),
-      phone: phone.trim(),
+      phone: validation.normalizedPhone,
       relationship: relationship.trim() || 'Family',
       isPrimary: contacts.length === 0,
     };
@@ -157,6 +164,23 @@ export const ContactsConfig: React.FC = () => {
             style={{ fontSize: '0.95rem', borderRadius: '12px' }}
           />
         </div>
+
+        {formError && (
+          <div
+            role="alert"
+            style={{
+              backgroundColor: '#fef2f2',
+              border: '1px solid #fecaca',
+              color: '#b91c1c',
+              borderRadius: '10px',
+              padding: '0.55rem 0.75rem',
+              fontSize: '0.8rem',
+              fontWeight: 600,
+            }}
+          >
+            {formError}
+          </div>
+        )}
 
         <button type="submit" className="btn btn-primary" style={{ width: '100%', height: '44px', marginTop: '0.25rem', fontSize: '0.9rem', fontWeight: 800 }}>
           <UserPlus size={18} /> Add Contact

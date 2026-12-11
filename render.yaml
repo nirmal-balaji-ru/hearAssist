@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: hearassist-proxy
+    runtime: node
+    rootDir: backend
+    plan: free
+    buildCommand: "node --version"
+    startCommand: "node server.mjs"
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: CORS_ORIGIN
+        value: https://localhost,http://localhost,capacitor://localhost
+      - key: SESSION_SIGNING_SECRET
+        generateValue: true
+      - key: HEARASSIST_API_TOKEN
+        generateValue: true
+      - key: GROQ_API_KEYS
+        sync: false
+      - key: SARVAM_API_KEYS
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_AUTH_TOKEN
+        sync: false
+      - key: TWILIO_PHONE_NUMBER
+        sync: false

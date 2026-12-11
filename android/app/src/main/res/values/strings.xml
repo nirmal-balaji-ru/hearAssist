@@ -2,6 +2,6 @@
 <resources>
     <string name="app_name">HearAssist</string>
     <string name="title_activity_main">HearAssist</string>
-    <string name="package_name">com.aitam.hearassist</string>
-    <string name="custom_url_scheme">com.aitam.hearassist</string>
+    <string name="package_name">com.pscmr.hearassist</string>
+    <string name="custom_url_scheme">com.pscmr.hearassist</string>
 </resources>
