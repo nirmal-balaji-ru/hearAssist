@@ -30,6 +30,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ExternalLauncherPlugin.class);
         registerPlugin(BackgroundSosPlugin.class);
         registerPlugin(SecureStoragePlugin.class);
+        registerPlugin(NativeSpeechPlugin.class);
         super.onCreate(savedInstanceState);
 
         // 1. Request GPS, Microphone, SMS & Notifications on App Launch (Camera is requested on-demand when user enables it)

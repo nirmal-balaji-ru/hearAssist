@@ -1,8 +1,21 @@
 // Speech Service: Standard Streaming Speech-to-Text (STT) & Native Text-to-Speech (TTS) Engine with SHA-256 Verification & Watchdog Liveness Guard
 
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { TextToSpeech } from '@capacitor-community/text-to-speech';
 import { computeSha256Sync, verifySha256 } from './cryptoUtils';
 import { blobToBase64, isAiProxyConfigured, postToAiProxy } from './aiProxyClient';
+
+interface NativeSpeechPluginInterface {
+  isAvailable(): Promise<{ available: boolean }>;
+  startListening(options?: { lang?: string }): Promise<{ started: boolean }>;
+  stopListening(): Promise<void>;
+  addListener(
+    eventName: 'partialResult' | 'finalResult' | 'status' | 'speechError',
+    listenerFunc: (data: any) => void
+  ): Promise<PluginListenerHandle>;
+}
+
+const NativeSpeech = registerPlugin<NativeSpeechPluginInterface>('NativeSpeech');
 
 export interface SpeechRecognitionResultPayload {
   partialTranscript: string;
@@ -53,10 +66,16 @@ class SpeechService implements SpeechRecognitionEngine {
   private cloudRecorder: MediaRecorder | null = null;
   private cloudSegmentTimer: ReturnType<typeof setTimeout> | null = null;
   private useCloudSttMode = false;
+  private useNativeSpeechMode = false;
+  private nativeListeners: PluginListenerHandle[] = [];
   private lastCloudError: string | null = null;
 
   constructor() {
     this.recreateRecognition();
+  }
+
+  public isNativeSpeechSupported(): boolean {
+    return typeof window !== 'undefined' && Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
   }
 
   public isWebSpeechSupported(): boolean {
@@ -75,7 +94,7 @@ class SpeechService implements SpeechRecognitionEngine {
   }
 
   public isSupported(): boolean {
-    return this.isWebSpeechSupported() || this.isCloudSttSupported();
+    return this.isNativeSpeechSupported() || this.isWebSpeechSupported() || this.isCloudSttSupported();
   }
 
   // Watchdog loop checks every 1.5s while in 'listening' mode
@@ -410,6 +429,85 @@ class SpeechService implements SpeechRecognitionEngine {
     }
   }
 
+  private async clearNativeListeners(): Promise<void> {
+    const handles = this.nativeListeners;
+    this.nativeListeners = [];
+    for (const h of handles) {
+      try {
+        await h.remove();
+      } catch {}
+    }
+  }
+
+  private async startNativeSpeechLoop(): Promise<void> {
+    await this.clearNativeListeners();
+    if (this.status !== 'listening') return;
+
+    // Brief delay so Android releases mic from Safety soundClassifier on tab switch
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    if (this.status !== 'listening') return;
+
+    try {
+      const hPartial = await NativeSpeech.addListener('partialResult', (data: { text?: string }) => {
+        if (this.status === 'listening' && data?.text && this.onPartialCb) {
+          this.onPartialCb(data.text);
+        }
+      });
+      const hFinal = await NativeSpeech.addListener('finalResult', (data: { text?: string }) => {
+        const cleanText = (data?.text || '').trim();
+        if (this.status === 'listening' && cleanText && this.onFinalCb) {
+          const sha256Hash = computeSha256Sync(cleanText);
+          this.lastFinalText = cleanText;
+          if (this.onErrorCb) this.onErrorCb('');
+          this.onFinalCb(cleanText, sha256Hash);
+        }
+      });
+      const hStatus = await NativeSpeech.addListener('status', (data: { status?: string }) => {
+        if (data?.status === 'stopped' && this.status === 'listening') {
+          this.status = 'stopped';
+          this.isCurrentlyActive = false;
+          if (this.onStatusCb) this.onStatusCb('stopped');
+        } else if (data?.status === 'listening' && this.status === 'listening') {
+          this.isCurrentlyActive = true;
+          if (this.onStatusCb) this.onStatusCb('listening');
+        }
+      });
+      const hError = await NativeSpeech.addListener('speechError', (data: { message?: string }) => {
+        if (this.onErrorCb && data?.message) {
+          this.onErrorCb(data.message);
+        }
+      });
+      this.nativeListeners.push(hPartial, hFinal, hStatus, hError);
+
+      await NativeSpeech.startListening({ lang: 'en-IN' });
+      this.isCurrentlyActive = true;
+    } catch (err: any) {
+      await this.clearNativeListeners();
+      if (this.status !== 'listening') return;
+
+      if (this.isCloudSttSupported()) {
+        this.useNativeSpeechMode = false;
+        this.useCloudSttMode = true;
+        this.startCloudSttLoop();
+        return;
+      }
+
+      this.status = 'stopped';
+      this.isCurrentlyActive = false;
+      if (this.onStatusCb) this.onStatusCb('stopped');
+      if (this.onErrorCb) {
+        this.onErrorCb(err?.message || 'Unable to start Android speech recognition.');
+      }
+    }
+  }
+
+  private stopNativeSpeechLoop(): void {
+    this.clearNativeListeners().catch(() => {});
+    if (this.isNativeSpeechSupported()) {
+      NativeSpeech.stopListening().catch(() => {});
+    }
+  }
+
   public startListening(
     onPartial: PartialResultCallback,
     onFinal: FinalResultCallback,
@@ -431,12 +529,18 @@ class SpeechService implements SpeechRecognitionEngine {
     this.status = 'listening';
     if (this.onStatusCb) this.onStatusCb('listening');
 
-    // Use Web Speech API when available (desktop Chrome/Edge), or Cloud AI STT (Sarvam + Groq) on Android WebView / unsupported browsers
+    // Priority: Web Speech API (desktop Chrome/Edge) -> Android Native SpeechRecognizer -> Cloud AI STT (when backend configured)
     if (this.isWebSpeechSupported()) {
+      this.useNativeSpeechMode = false;
       this.useCloudSttMode = false;
       this.recreateAndStart();
       this.startWatchdog();
+    } else if (this.isNativeSpeechSupported()) {
+      this.useNativeSpeechMode = true;
+      this.useCloudSttMode = false;
+      this.startNativeSpeechLoop();
     } else {
+      this.useNativeSpeechMode = false;
       this.useCloudSttMode = true;
       this.startCloudSttLoop();
     }
@@ -451,6 +555,7 @@ class SpeechService implements SpeechRecognitionEngine {
       clearTimeout(this.silenceTimer);
       this.silenceTimer = null;
     }
+    this.stopNativeSpeechLoop();
     this.stopCloudSttLoop();
 
     if (this.recognition) {
@@ -474,21 +579,24 @@ class SpeechService implements SpeechRecognitionEngine {
       clearTimeout(this.silenceTimer);
       this.silenceTimer = null;
     }
+    this.stopNativeSpeechLoop();
     this.stopCloudSttLoop();
 
     if (this.recognition) {
       try {
         this.recognition.stop();
       } catch {}
-      if (this.onStatusCb) this.onStatusCb('paused');
     }
+    if (this.onStatusCb) this.onStatusCb('paused');
   }
 
   public resumeListening(): void {
     if (this.status === 'paused') {
       this.status = 'listening';
       if (this.onStatusCb) this.onStatusCb('listening');
-      if (this.useCloudSttMode) {
+      if (this.useNativeSpeechMode) {
+        this.startNativeSpeechLoop();
+      } else if (this.useCloudSttMode) {
         this.startCloudSttLoop();
       } else {
         this.recreateAndStart();

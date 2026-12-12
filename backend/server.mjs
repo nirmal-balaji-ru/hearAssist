@@ -203,6 +203,9 @@ export function createHearAssistProxyServer(config = {}) {
     crypto.randomBytes(32).toString('hex')
   ).trim();
   const requireAuth = Boolean(config.requireAuth ?? (apiToken.length > 0));
+  const requireSessionAuth = Boolean(
+    config.requireSessionAuth ?? (process.env.REQUIRE_TOKEN_FOR_SESSION === 'true')
+  );
   const isProd = (config.nodeEnv ?? process.env.NODE_ENV ?? '') === 'production';
   const enforceHttps = Boolean(config.enforceHttps ?? (isProd && process.env.ALLOW_INSECURE_HTTP !== 'true'));
   const twilioSid = (config.twilioSid ?? process.env.TWILIO_ACCOUNT_SID ?? '').trim();
@@ -346,7 +349,7 @@ export function createHearAssistProxyServer(config = {}) {
         finish(429, { error: 'Too many session requests. Try again shortly.' });
         return;
       }
-      if (apiToken && !isAuthorized(req.headers.authorization)) {
+      if (requireSessionAuth && apiToken && !isAuthorized(req.headers.authorization)) {
         metrics.authFailures += 1;
         finish(401, { error: 'Unauthorized' });
         return;
